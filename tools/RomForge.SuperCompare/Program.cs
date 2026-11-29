@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var workspacePatch = args.Length > 0 && args[0] == "workspace-patch";
+var partitionRebuild = args.Length > 0 && args[0] == "partition-rebuild";
+var superPrepare = args.Length > 0 && args[0] == "super-prepare";
 var portExecute = args.Length > 0 && args[0] == "port-execute";
 var textPatch = args.Length > 0 && args[0] == "text-patch";
 var metadataExport = args.Length > 0 && args[0] == "metadata-export";
@@ -38,7 +41,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = portExecute ? args.Length == 8
+var valid = workspacePatch || partitionRebuild || superPrepare ? args.Length == 4
+    : portExecute ? args.Length == 8
     : textPatch ? args.Length == 4
     : metadataExport ? args.Length == 4
     : workspaceCompare ? args.Length == 3
@@ -104,6 +108,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare port-adapt PROFILE.json ADAPTER.json BASE_DIR DONOR_DIR STOCK_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare port-execute PROFILE.json ADAPTER.json BASE_DIR DONOR_DIR STOCK_DIR RECIPE.json OUTPUT_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare text-patch SOURCE OUTPUT RECIPE.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare workspace-patch WORKSPACE RECIPE.json OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare partition-rebuild WORKSPACE RECIPE.json OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare super-prepare RAW_SUPER.img RECIPE.json OUTPUT_DIR");
     return 2;
 }
 
@@ -116,6 +123,15 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (workspacePatch || partitionRebuild || superPrepare)
+    {
+        object report;
+        if(workspacePatch)report=WorkspacePatchExecutor.Apply(args[1],args[3],WorkspacePatchRecipe.ReadFile(args[2]),cancellation.Token);
+        else if(partitionRebuild)report=await PartitionRebuilder.BuildAsync(args[1],args[3],PartitionRebuildRecipe.ReadFile(args[2]),cancellation.Token);
+        else report=await SuperRecipePreparer.PrepareAsync(args[1],args[3],SuperPreparationRecipe.ReadFile(args[2]),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (portExecute || textPatch)
     {
         object report;

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "maxBytes": 8589934592,
+  "edits": [
+    {
+      "path": "/build.prop",
+      "text": {
+        "schemaVersion": 1,
+        "kind": "build.prop",
+        "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "resultSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "properties": [
+          {
+            "key": "ro.product.model",
+            "expected": "Example donor",
+            "replacement": "POCO F7"
+          }
+        ],
+        "fstab": null
+      },
+      "sourceSha256": null,
+      "resultSha256": null,
+      "bytes": null
+    }
+  ]
+}

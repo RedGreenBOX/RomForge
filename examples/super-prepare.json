@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "slot": 0,
+  "maxBytes": 34359738368,
+  "reserveBytes": 1073741824,
+  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "partitions": [
+    {
+      "partition": "system_a",
+      "rebuildDirectory": "C:\\RomForge\\rebuilt-system",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

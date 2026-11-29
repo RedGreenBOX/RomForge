@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "partition": "system_a",
+  "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "format": "erofs",
+  "mountPoint": "/system",
+  "maxContentBytes": 8589934592,
+  "maxImageBytes": 8589934592,
+  "compression": "lz4",
+  "mkfs": {
+    "executable": "C:\\RomForge\\tools\\mkfs.erofs.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "populate": null
+}
