@@ -2,12 +2,13 @@
 
 ## Windows dev build
 
-Extract `RomForge-dev.zip` and use the folder for your Windows architecture,
-`win-x64` or `win-arm64`. The executable includes its .NET runtime. Supply an
+Download `RomForge.SuperCompare-win-x64.exe` or `RomForge.SuperCompare-win-arm64.exe`
+from the [dev prerelease](https://github.com/SawaMEN/RomForge/releases/tag/dev).
+The executable includes its .NET runtime. Supply an
 external folder containing AOSP `lpdump.exe` (or `lpdumps.exe`) and `lpunpack.exe`.
 
 ```powershell
-.\win-x64\RomForge.SuperCompare.exe stock\super.img rebuilt\super.img C:\partition-tools report.json 0
+.\RomForge.SuperCompare-win-x64.exe stock\super.img rebuilt\super.img C:\partition-tools report.json 0
 ```
 
 ## Build from source
