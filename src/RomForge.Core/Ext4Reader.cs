@@ -223,10 +223,12 @@ public sealed class Ext4Reader
     {
         byte[] raw=RawInode(number);var inode=Parse(number,raw);
         if((inode.Mode&0xf000)!=0x4000)throw new InvalidDataException("Not an EXT directory.");
-        if((inode.Flags&0x1000)!=0)throw new NotSupportedException("HTree directories not implemented.");
+        bool indexed=(inode.Flags&0x1000)!=0;
+        if(indexed&&!hasType)throw new NotSupportedException("HTree without filetype feature unsupported.");
         if(inode.Size==0||inode.Size%info.BlockSize!=0)throw new InvalidDataException("Invalid directory size.");
         using var data=new MemoryStream();Copy(inode,raw,data,64*1024*1024,token);
         byte[] bytes=data.ToArray();var results=new List<Ext4DirectoryEntry>();var names=new HashSet<string>(StringComparer.Ordinal);
+        if(indexed)ValidateDxRoot(bytes,number);
         for(int pos=0;pos<bytes.Length;)
         {
             token.ThrowIfCancellationRequested();
@@ -234,6 +236,11 @@ public sealed class Ext4Reader
             uint child=U32(bytes,pos);int rec=U16(bytes,pos+4),len=hasType?bytes[pos+6]:U16(bytes,pos+6);
             if(rec<8||rec%4!=0||rec>info.BlockSize-(uint)pos%info.BlockSize||rec>bytes.Length-pos||len>255||len>rec-8)
                 throw new InvalidDataException("Invalid EXT directory entry.");
+            // Interior HTree nodes use a fake unused record spanning the block.
+            // Root index data is hidden in the slack of the ".." record.
+            // Enumerate physical logical-directory blocks, not the hash lookup tree.
+            if(indexed&&pos%(int)info.BlockSize==0&&pos!=0&&child==0&&rec==info.BlockSize&&len==0)
+                ValidateDxNode(bytes.AsSpan(pos,rec),bytes.Length/(int)info.BlockSize);
             if(child!=0)
             {
                 var nameBytes=bytes.AsSpan(pos+8,len);
@@ -246,5 +253,37 @@ public sealed class Ext4Reader
             pos+=rec;
         }
         return results.AsReadOnly();
+    }
+    private void ValidateDxRoot(byte[] bytes,uint number)
+    {
+        int block=(int)info.BlockSize;
+        if(bytes.Length<block||block<1024||U32(bytes,0)!=number||U16(bytes,4)!=12||
+            bytes[6]!=1||bytes[8]!=(byte)'.'||U32(bytes,12)==0||
+            U16(bytes,16)!=block-12||bytes[18]!=2||bytes[20]!=(byte)'.'||bytes[21]!=(byte)'.'||
+            U32(bytes,24)!=0||bytes[29]!=8||bytes[30]>2||bytes[31]!=0)
+            throw new InvalidDataException("Invalid HTree root.");
+        ValidateDxEntries(bytes.AsSpan(0,block),32,bytes.Length/block);
+    }
+    private static void ValidateDxNode(ReadOnlySpan<byte> block,int blocks)
+        =>ValidateDxEntries(block,8,blocks);
+    private static void ValidateDxEntries(ReadOnlySpan<byte> block,int start,int blocks)
+    {
+        int limit=U16(block,start),count=U16(block,start+2);
+        if(limit==0||limit>(block.Length-start)/8||count==0||count>limit)
+            throw new InvalidDataException("Invalid HTree index count.");
+        uint previous=0;
+        var seen=new HashSet<uint>();
+        for(int i=0;i<count;i++)
+        {
+            int offset=start+i*8;uint logical=U32(block,offset+4);
+            if(logical==0||logical>=blocks||!seen.Add(logical))
+                throw new InvalidDataException("Invalid HTree block reference.");
+            if(i>0)
+            {
+                uint hash=U32(block,offset);
+                if(i>1&&hash<previous)throw new InvalidDataException("Unordered HTree hashes.");
+                previous=hash;
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var workspaceLinks = args.Length > 0 && args[0] == "workspace-links";
 var ramdiskInspect = args.Length > 0 && args[0] == "ramdisk-inspect";
 var ramdiskRepack = args.Length > 0 && args[0] == "ramdisk-repack";
 var bootRepack = args.Length > 0 && args[0] == "boot-repack";
@@ -48,7 +49,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = ramdiskInspect ? args.Length == 3 && int.TryParse(args[2],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+var valid = workspaceLinks ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+    : ramdiskInspect ? args.Length == 3 && int.TryParse(args[2],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : ramdiskRepack ? args.Length == 4
     : bootRepack ? args.Length == 5
     : bootExtract ? args.Length == 5 && long.TryParse(args[4],NumberStyles.None,CultureInfo.InvariantCulture,out _)
@@ -132,6 +134,7 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare ramdisk-repack RAMDISK OUTPUT RECIPE.json");
     Console.Error.WriteLine("       RomForge.SuperCompare boot-extract BOOT.img SECTION OUTPUT MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare boot-repack BOOT.img RAMDISK OUTPUT.img RECIPE.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare workspace-links WORKSPACE OUTPUT_DIR MAX_BYTES");
     return 2;
 }
 
@@ -144,6 +147,12 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if(workspaceLinks)
+    {
+        var report=LinuxLinkMaterializer.Materialize(args[1],args[2],long.Parse(args[3],CultureInfo.InvariantCulture),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (ramdiskInspect || ramdiskRepack || bootRepack || bootExtract)
     {
         object report;

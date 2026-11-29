@@ -34,12 +34,14 @@ public static class RamdiskEngine
             using var input=new MemoryStream(bytes,false);using var gzip=new GZipStream(input,CompressionMode.Decompress);
             return new("gzip",CpioArchive.Read(ReadBounded(gzip,maxDecodedBytes,token),token));
         }
+        if(Lz4LegacyFrame.IsLegacy(bytes))
+            return new("lz4-legacy",CpioArchive.Read(Lz4LegacyFrame.Decode(bytes,maxDecodedBytes,token),token));
         if(bytes.AsSpan().StartsWith("070701"u8)||bytes.AsSpan().StartsWith("070702"u8))
         {
             if(bytes.Length>maxDecodedBytes)throw new InvalidDataException("CPIO exceeds limit.");
             return new("none",CpioArchive.Read(bytes,token));
         }
-        throw new NotSupportedException("Only raw CPIO or gzip ramdisk supported; LZ4 and other codecs require a future backend.");
+        throw new NotSupportedException("Only raw CPIO, gzip and legacy LZ4 ramdisk supported.");
     }
     public static RamdiskInventory Inspect(string source,int maxDecodedBytes,CancellationToken token=default)
     {
@@ -89,6 +91,7 @@ public static class RamdiskEngine
             {
                 if(decoded.Compression=="gzip")
                 {using var gzip=new GZipStream(f,CompressionLevel.Optimal,true);gzip.Write(raw);}
+                else if(decoded.Compression=="lz4-legacy")Lz4LegacyFrame.Encode(raw,f,token);
                 else f.Write(raw);
             }
             byte[] encoded;

@@ -154,7 +154,7 @@ public static class ImageWorkspace
         finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
     }
 
-    private static void ValidatePath(string path)
+    internal static void ValidatePath(string path)
     {
         if(path=="/")return;
         if(!path.StartsWith('/')||path.Length>4096)throw new InvalidDataException("Invalid workspace path.");

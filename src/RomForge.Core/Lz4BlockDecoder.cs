@@ -9,7 +9,14 @@ public static class Lz4BlockDecoder
     {
         if(decodedBytes<0||maxDecodedBytes<0||decodedBytes>maxDecodedBytes)
             throw new InvalidDataException("LZ4 output limit exceeded.");
-        var output=new byte[decodedBytes];
+        byte[] result=DecodeBounded(input,decodedBytes);
+        if(result.Length!=decodedBytes)throw new InvalidDataException("LZ4 decoded length mismatch.");
+        return result;
+    }
+    public static byte[] DecodeBounded(ReadOnlySpan<byte> input,int maxDecodedBytes)
+    {
+        if(maxDecodedBytes<0||maxDecodedBytes>16*1024*1024)throw new InvalidDataException("Invalid LZ4 output bound.");
+        var output=new byte[maxDecodedBytes];
         int i=0,o=0;
         while(i<input.Length)
         {
@@ -19,8 +26,7 @@ public static class Lz4BlockDecoder
             input.Slice(i,literals).CopyTo(output.AsSpan(o));i+=literals;o+=literals;
             if(i==input.Length)
             {
-                if(o!=output.Length)throw new InvalidDataException("LZ4 decoded length mismatch.");
-                return output;
+                return o==output.Length?output:output.AsSpan(0,o).ToArray();
             }
             if(input.Length-i<2)throw new InvalidDataException("Truncated LZ4 offset.");
             int distance=BinaryPrimitives.ReadUInt16LittleEndian(input[i..]);i+=2;
