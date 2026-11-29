@@ -17,7 +17,7 @@ public sealed class PipelineWindow : Window
     private readonly List<PipelineJobDraft> jobs=new();
     private readonly ListView list=new(){SelectionMode=ListViewSelectionMode.Single,MaxHeight=180,DisplayMemberPath="Partition"};
     private readonly TextBox registryPath,super,slot,superLimit,reserve,total,partition,workspace,mount,contentLimit,imageLimit,patch,output,recipePath;
-    private readonly ComboBox backend=new(){ItemsSource=new[]{"native-erofs","external"},SelectedIndex=0,Header="Сборщик"};
+    private readonly ComboBox backend=new(){ItemsSource=new[]{"native-erofs","native-ext4","external"},SelectedIndex=0,Header="Сборщик"};
     private readonly ComboBox format=new(){ItemsSource=new[]{"erofs","ext4"},SelectedIndex=0,Header="Формат"};
     private readonly ComboBox compression=new(){ItemsSource=new[]{"none","lz4","lz4hc"},SelectedIndex=1,Header="Сжатие"};
     private CancellationTokenSource? running;private bool closed,picking;

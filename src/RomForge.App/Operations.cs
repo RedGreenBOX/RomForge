@@ -45,6 +45,7 @@ internal static class Operations
             case 9:return await PortPipelineExecutor.RunAsync(source,Output(),PortPipelineRecipe.ReadFile(Recipe()),token);
             case 10:return NativeErofsWriter.Build(source,Output(),NativeErofsRecipe.ReadFile(Recipe()),token);
             case 11:return Ext4LayoutPlanner.PlanWorkspace(source,Budget(),token);
+            case 12:return NativeExt4Writer.Build(source,Output(),NativeExt4Recipe.ReadFile(Recipe()),token);
             default:throw new ArgumentException("Выберите операцию.");
         }
     }

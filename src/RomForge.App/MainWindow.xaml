@@ -31,6 +31,7 @@
                     <ComboBoxItem Content="Port Pipeline"/>
                     <ComboBoxItem Content="Нативная сборка EROFS"/>
                     <ComboBoxItem Content="План структуры EXT4"/>
+                    <ComboBoxItem Content="Нативная сборка EXT4"/>
                 </ComboBox>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

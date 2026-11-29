@@ -19,8 +19,9 @@ public static class PartitionRebuilder
         if(recipe.SchemaVersion!=1||recipe.MaxContentBytes<0||recipe.MaxImageBytes<4096||
             recipe.Partition.Length is <1 or >64||!recipe.Partition.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_'))
             throw new InvalidDataException("Invalid partition rebuild recipe.");
-        if(recipe.Backend is not ("external" or "native-erofs")||
+        if(recipe.Backend is not ("external" or "native-erofs" or "native-ext4")||
             (recipe.Backend=="native-erofs"&&(recipe.Format!="erofs"||recipe.Mkfs!=null||recipe.Populate!=null))||
+            (recipe.Backend=="native-ext4"&&(recipe.Format!="ext4"||recipe.Compression!="none"||recipe.Mkfs!=null||recipe.Populate!=null))||
             (recipe.Backend=="external"&&recipe.Mkfs==null))
             throw new InvalidDataException("Invalid rebuild backend selection.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
@@ -39,6 +40,12 @@ public static class PartitionRebuilder
             {
                 var native=NativeErofsWriter.Build(workspace,imagePath,new(1,digest,recipe.MaxImageBytes,
                     recipe.MaxContentBytes,recipe.TimestampSeconds,recipe.Compression),token);
+                builtBytes=native.Bytes;builtSha=native.Sha256;
+            }
+            else if(recipe.Backend=="native-ext4")
+            {
+                var native=NativeExt4Writer.Build(workspace,imagePath,new(1,digest,recipe.MaxImageBytes,
+                    recipe.MaxContentBytes,recipe.TimestampSeconds),token);
                 builtBytes=native.Bytes;builtSha=native.Sha256;
             }
             else
