@@ -50,5 +50,6 @@ SparseWriterChecks.Run();
 await SuperMetadataChecks.Run();
 PayloadExtractionChecks.Run();
 await RomArchiveChecks.Run();
+FileSystemChecks.Run();
 Console.WriteLine("Smoke and format checks passed");
 

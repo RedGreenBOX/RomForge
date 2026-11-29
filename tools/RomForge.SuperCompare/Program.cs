@@ -4,12 +4,16 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var fsInspect = args.Length > 0 && args[0] == "fs-inspect";
+var erofsList = args.Length > 0 && args[0] == "erofs-list";
 var import = args.Length > 0 && args[0] == "import";
 var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = import ? args.Length == 4 && long.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+var valid = fsInspect ? args.Length == 2
+    : erofsList ? args.Length == 2 || args.Length == 3 && ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : import ? args.Length == 4 && long.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : payload ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : inspect ? args.Length is 2 or 3 && IsSlot(args, 2)
     : extract ? args.Length >= 4 && (args[3] != "--slot" || args.Length >= 6 && IsSlot(args, 4))
@@ -22,6 +26,8 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare extract SUPER.img OUTPUT_DIR [--slot N] PARTITION [...]");
     Console.Error.WriteLine("       RomForge.SuperCompare import ROM.zip|ROM.tgz|payload.bin|IMAGE.img OUTPUT_DIR MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare payload-extract payload.bin PARTITION OUTPUT.img MAX_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare fs-inspect RAW.img");
+    Console.Error.WriteLine("       RomForge.SuperCompare erofs-list RAW.img [NID]");
     return 2;
 }
 
@@ -34,6 +40,20 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (fsInspect || erofsList)
+    {
+        await using var image = File.OpenRead(args[1]);
+        var info = FileSystemInspector.Read(image);
+        object report = info;
+        if (erofsList)
+        {
+            if (info.Format != "EROFS") throw new InvalidDataException("Expected raw EROFS.");
+            var fs = new ErofsFlatReader(image);
+            report = fs.ListDirectory(args.Length == 3 ? ulong.Parse(args[2], CultureInfo.InvariantCulture) : fs.RootNid, cancellation.Token);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return 0;
+    }
     if (import)
     {
         var result = await RomArchiveImporter.ImportAsync(args[1], args[2],
