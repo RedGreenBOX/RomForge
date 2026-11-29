@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "codename": "onyx",
+  "manufacturer": "Xiaomi",
+  "model": "POCO F7",
+  "soc": "SM8735",
+  "abi": "arm64-v8a",
+  "base": {
+    "family": "AOSPA Calcite",
+    "android": 17
+  },
+  "donor": {
+    "family": "OxygenOS / ColorOS",
+    "android": 17
+  },
+  "stock": {
+    "family": "HyperOS",
+    "major": 4,
+    "required": true,
+    "region": "match target device"
+  },
+  "reviewRequired": true,
+  "flashEnabled": false
+}
