@@ -4,7 +4,7 @@ using System.Text;
 namespace RomForge.Core;
 
 public sealed record NativeErofsRecipe(int SchemaVersion,string ManifestSha256,long MaxImageBytes,
-    long MaxContentBytes,long TimestampSeconds,string Compression="none",bool CompactIndexes=false)
+    long MaxContentBytes,long TimestampSeconds,string Compression="none",bool CompactIndexes=false,bool InlineTails=false)
 {
     public static NativeErofsRecipe ReadFile(string path)=>RecipeJson.Read<NativeErofsRecipe>(path);
 }
@@ -28,6 +28,7 @@ public static class NativeErofsWriter
         internal List<CompressionRun>? Runs;
         internal int IndexBytes;
         internal bool Compact;
+        internal int TailBytes;
     }
     private sealed record CompressionRun(int Bytes,bool Compressed);
     private sealed record DirectoryItem(byte[] Name,InodePlan Inode);
@@ -152,7 +153,14 @@ public static class NativeErofsWriter
         {
             int bytes=64+plan.Xattrs.Length;
             if(bytes>Block)throw new NotSupportedException("Inline xattrs exceed one metadata block.");
-            if(meta%Block+(uint)bytes>Block)meta=Align(meta,Block);
+            // Only flat regular files and symbolic links; compressed tails
+            // have a different format and remain out of scope.
+            if(recipe.InlineTails&&plan.Runs==null&&plan.Children==null)
+            {
+                int tail=(int)(plan.Size%Block);
+                if(tail>0&&bytes+tail<=Block)plan.TailBytes=tail;
+            }
+            if(meta%Block+(uint)(bytes+plan.TailBytes)>Block)meta=Align(meta,Block);
             plan.Nid=meta/32;
             if(plan.Compact)
             {
@@ -164,14 +172,14 @@ public static class NativeErofsWriter
                 ulong end=first+Align(prefix*4,8)+middle*2+Align(suffix*4,8);
                 plan.IndexBytes=checked((int)(end-meta-(uint)bytes));
             }
-            meta=Align(checked(meta+(uint)bytes+(uint)plan.IndexBytes),32);
+            meta=Align(checked(meta+(uint)bytes+(uint)plan.IndexBytes+(uint)plan.TailBytes),32);
         }
         ulong next=1+Align(meta,Block)/Block;
         foreach(var plan in plans)
         {
-            if(plan.Size==0){plan.Start=uint.MaxValue;continue;}
+            if(plan.Size==0||plan.Size==(ulong)plan.TailBytes){plan.Start=uint.MaxValue;continue;}
             if(next>=uint.MaxValue)throw new InvalidDataException("32-bit EROFS block address exceeded.");
-            plan.Start=(uint)next;next=checked(next+(plan.Runs!=null?(ulong)plan.Runs.Count:Align(plan.Size,Block)/Block));
+            plan.Start=(uint)next;next=checked(next+(plan.Runs!=null?(ulong)plan.Runs.Count:Align(plan.Size-(uint)plan.TailBytes,Block)/Block));
         }
         if(next>uint.MaxValue||next>(ulong)recipe.MaxImageBytes/Block)
             throw new InvalidDataException("Native image exceeds limit.");
@@ -192,12 +200,13 @@ public static class NativeErofsWriter
                 {
                     token.ThrowIfCancellationRequested();
                     var node=plan.Entry.Node;byte[] inode=new byte[64];
-                    W16(inode,0,plan.Runs!=null?(plan.Compact?(ushort)7:(ushort)3):(ushort)1); // extended, FULL compressed or FLAT_PLAIN
+                    W16(inode,0,plan.Runs!=null?(plan.Compact?(ushort)7:(ushort)3):(plan.TailBytes>0?(ushort)5:(ushort)1)); // extended, FULL compressed or FLAT_PLAIN
                     W16(inode,2,plan.Xattrs.Length==0?(ushort)0:checked((ushort)(1+(plan.Xattrs.Length-12)/4)));
                     W16(inode,4,node.Mode);W64(inode,8,plan.Size);W32(inode,16,plan.Runs!=null?(uint)plan.Runs.Count:plan.Start);
                     W32(inode,20,plan.Number);W32(inode,24,node.Uid);W32(inode,28,node.Gid);
                     W64(inode,32,(ulong)recipe.TimestampSeconds);W32(inode,44,plan.Links);
                     f.Position=checked(Block+(long)plan.Nid*32);f.Write(inode);f.Write(plan.Xattrs);
+                    long tailOffset=f.Position;
                     if(plan.Runs!=null){if(plan.Compact)WriteCompactIndexes(f,plan);else WriteIndexes(f,plan);}
                     if(plan.Children!=null)
                     {
@@ -205,13 +214,17 @@ public static class NativeErofsWriter
                     }
                     else if(node.Type==0xa000)
                     {
-                        f.Position=(long)plan.Start*Block;f.Write(LinkBytes(plan.Entry));
+                        byte[] link=LinkBytes(plan.Entry);
+                        int full=link.Length-plan.TailBytes;
+                        if(full!=0){f.Position=(long)plan.Start*Block;f.Write(link,0,full);}
+                        if(plan.TailBytes!=0){f.Position=tailOffset;f.Write(link,full,plan.TailBytes);}
                     }
                     else
                     {
-                        if(plan.Size!=0)f.Position=(long)plan.Start*Block;
+                        if(plan.Size>(ulong)plan.TailBytes)f.Position=(long)plan.Start*Block;
                         for(int i=0;i<plan.Aliases.Count;i++)
                             if(i==0&&plan.Runs!=null)WriteCompressed(workspace,plan,f,token);
+                            else if(i==0&&plan.TailBytes>0)CopyFlatWithTail(workspace,plan,f,tailOffset,token);
                             else CopyBlob(workspace,plan.Aliases[i],i==0?f:Stream.Null,token);
                     }
                 }
@@ -258,7 +271,8 @@ public static class NativeErofsWriter
         {
             token.ThrowIfCancellationRequested();
             int n=(int)Math.Min(left,bytes.Length);input.ReadExactly(bytes.AsSpan(0,n));hash.AppendData(bytes,0,n);
-            if(n==bytes.Length&&Lz4BlockEncoder.Encode(bytes,token).Length<=Block)
+            byte[]? encoded=n==bytes.Length?Lz4BlockEncoder.Encode(bytes,token):null;
+            if(encoded!=null&&encoded.Length<=Block&&encoded[0]!=0)
                 runs.Add(new(n,true));
             else for(int i=0;i<n;i+=Block)runs.Add(new(Math.Min(Block,n-i),false));
             left-=n;
@@ -386,6 +400,27 @@ public static class NativeErofsWriter
             Convert.ToHexStringLower(SHA256.HashData(bytes))!=SuperBuildRecipe.Digest(entry.Sha256))
             throw new InvalidDataException("Link target mismatch.");
         return bytes;
+    }
+    private static void CopyFlatWithTail(string workspace,InodePlan plan,Stream output,long tailOffset,CancellationToken token)
+    {
+        var entry=plan.Entry;
+        string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
+        using var input=File.OpenRead(path);
+        if((ulong)input.Length!=plan.Size)throw new InvalidDataException("Inline blob size mismatch.");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer=new byte[1024*1024];
+        long left=input.Length-plan.TailBytes;
+        if(left!=0)output.Position=(long)plan.Start*Block;
+        while(left>0)
+        {
+            token.ThrowIfCancellationRequested();int n=(int)Math.Min(left,buffer.Length);
+            input.ReadExactly(buffer.AsSpan(0,n));hash.AppendData(buffer,0,n);output.Write(buffer,0,n);left-=n;
+        }
+        token.ThrowIfCancellationRequested();
+        input.ReadExactly(buffer.AsSpan(0,plan.TailBytes));hash.AppendData(buffer,0,plan.TailBytes);
+        if(input.ReadByte()!=-1||Convert.ToHexStringLower(hash.GetHashAndReset())!=SuperBuildRecipe.Digest(entry.Sha256))
+            throw new InvalidDataException("Inline blob digest mismatch.");
+        output.Position=tailOffset;output.Write(buffer,0,plan.TailBytes);
     }
     private static void CopyBlob(string workspace,WorkspaceEntry entry,Stream output,CancellationToken token)
     {

@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 namespace RomForge.Core;
 
 public sealed record PipelineJobDraft(string Partition,string Workspace,string Format,string MountPoint,long MaxContentBytes,
-    long MaxImageBytes,string Compression,string? PatchFile,string Backend="external",long TimestampSeconds=0,bool MetadataChecksums=false,bool WideDescriptors=false,bool SparseFiles=false,bool CompactIndexes=false);
+    long MaxImageBytes,string Compression,string? PatchFile,string Backend="external",long TimestampSeconds=0,bool MetadataChecksums=false,bool WideDescriptors=false,bool SparseFiles=false,bool CompactIndexes=false,bool InlineTails=false);
 public sealed record PipelineDraft(string SourceSuper,uint Slot,long MaxSuperBytes,ulong ReserveBytes,long MaxTotalContentBytes,
     IReadOnlyList<PipelineJobDraft> Jobs);
 public sealed record PipelineRecipePreview(PortPipelineRecipe Recipe,SuperBudgetReport MaximumSizeBudget,IReadOnlyList<string> Notes);
@@ -40,6 +40,7 @@ public static class PipelineRecipeGenerator
                 job.Format is not ("ext4" or "erofs")||job.Backend is not ("external" or "native-erofs" or "native-ext4")||
                 ((job.MetadataChecksums||job.WideDescriptors||job.SparseFiles)&&job.Backend!="native-ext4")||
                 (job.CompactIndexes&&(job.Backend!="native-erofs"||job.Compression!="lz4"))||
+                (job.InlineTails&&job.Backend!="native-erofs")||
                 (job.Backend=="native-erofs"&&(job.Format!="erofs"||job.Compression=="lz4hc"||job.TimestampSeconds<0))||
                 (job.Backend=="native-ext4"&&(job.Format!="ext4"||job.TimestampSeconds is <0 or >int.MaxValue))||job.MountPoint.Length is <2 or >65||job.MountPoint[0]!='/'||
                 !job.MountPoint[1..].All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||
@@ -81,7 +82,7 @@ public static class PipelineRecipeGenerator
             }
             var rebuild=new PartitionRebuildRecipe(1,job.Partition,sha,job.Format,job.MountPoint,job.MaxContentBytes,
                 job.MaxImageBytes,job.Compression,job.Backend!="external"?null:Tool(job.Format=="erofs"?"mkfs.erofs":"mke2fs"),
-                job.Backend=="external"&&job.Format=="ext4"?Tool("e2fsdroid"):null,job.Backend,job.TimestampSeconds,job.MetadataChecksums,job.WideDescriptors,job.SparseFiles,job.CompactIndexes);
+                job.Backend=="external"&&job.Format=="ext4"?Tool("e2fsdroid"):null,job.Backend,job.TimestampSeconds,job.MetadataChecksums,job.WideDescriptors,job.SparseFiles,job.CompactIndexes,job.InlineTails);
             if(PipelinePaths.Hash(manifestFile,token)!=sha)throw new InvalidDataException("Workspace manifest changed.");
             jobs.Add(new(job.Partition,workspace,patch,rebuild));sizes.Add(job.Partition,(ulong)job.MaxImageBytes);
         }

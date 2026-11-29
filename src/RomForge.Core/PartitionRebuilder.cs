@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace RomForge.Core;
 
 public sealed record PartitionRebuildRecipe(int SchemaVersion,string Partition,string ManifestSha256,
-    string Format,string MountPoint,long MaxContentBytes,long MaxImageBytes,string Compression,ToolSpec? Mkfs,ToolSpec? Populate,string Backend="external",long TimestampSeconds=0,bool MetadataChecksums=false,bool WideDescriptors=false,bool SparseFiles=false,bool CompactIndexes=false)
+    string Format,string MountPoint,long MaxContentBytes,long MaxImageBytes,string Compression,ToolSpec? Mkfs,ToolSpec? Populate,string Backend="external",long TimestampSeconds=0,bool MetadataChecksums=false,bool WideDescriptors=false,bool SparseFiles=false,bool CompactIndexes=false,bool InlineTails=false)
 {
     public static PartitionRebuildRecipe ReadFile(string file)=>RecipeJson.Read<PartitionRebuildRecipe>(file);
 }
@@ -23,7 +23,8 @@ public static class PartitionRebuilder
             (recipe.Backend=="native-erofs"&&(recipe.Format!="erofs"||recipe.Mkfs!=null||recipe.Populate!=null))||
             (recipe.Backend=="native-ext4"&&(recipe.Format!="ext4"||recipe.Compression!="none"||recipe.Mkfs!=null||recipe.Populate!=null))||
             (recipe.Backend=="external"&&recipe.Mkfs==null)||((recipe.MetadataChecksums||recipe.WideDescriptors||recipe.SparseFiles)&&recipe.Backend!="native-ext4")||
-            (recipe.CompactIndexes&&(recipe.Backend!="native-erofs"||recipe.Compression!="lz4")))
+            (recipe.CompactIndexes&&(recipe.Backend!="native-erofs"||recipe.Compression!="lz4"))||
+            (recipe.InlineTails&&recipe.Backend!="native-erofs"))
             throw new InvalidDataException("Invalid rebuild backend selection.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
         string manifestPath=Path.Combine(workspace,"workspace.json");
@@ -40,7 +41,7 @@ public static class PartitionRebuilder
             if(recipe.Backend=="native-erofs")
             {
                 var native=NativeErofsWriter.Build(workspace,imagePath,new(1,digest,recipe.MaxImageBytes,
-                    recipe.MaxContentBytes,recipe.TimestampSeconds,recipe.Compression,recipe.CompactIndexes),token);
+                    recipe.MaxContentBytes,recipe.TimestampSeconds,recipe.Compression,recipe.CompactIndexes,recipe.InlineTails),token);
                 builtBytes=native.Bytes;builtSha=native.Sha256;
             }
             else if(recipe.Backend=="native-ext4")

@@ -20,6 +20,7 @@ public sealed class PipelineWindow : Window
     private readonly CheckBox metadataChecksums=new(){Content="EXT4: CRC32C metadata_csum"};
     private readonly CheckBox wideDescriptors=new(){Content="EXT4: 64-byte group descriptors"};
     private readonly CheckBox sparseFiles=new(){Content="EXT4: omit all-zero file blocks"};
+    private readonly CheckBox inlineTails=new(){Content="EROFS: flat inline tails"};
     private readonly CheckBox compactIndexes=new(){Content="EROFS: compact LZ4 indexes"};
     private readonly ComboBox backend=new(){ItemsSource=new[]{"native-erofs","native-ext4","external"},SelectedIndex=0,Header="Сборщик"};
     private readonly ComboBox format=new(){ItemsSource=new[]{"erofs","ext4"},SelectedIndex=0,Header="Формат"};
@@ -56,7 +57,7 @@ public sealed class PipelineWindow : Window
         partition=Field("Точное имя раздела (например system_a)");
         workspace=Field("Папка рабочей области");Button("Выбрать workspace",async()=>await Pick(workspace,true));
         mount=Field("Точка монтирования","/system");form.Children.Add(backend);form.Children.Add(format);form.Children.Add(compression);
-        form.Children.Add(metadataChecksums);form.Children.Add(wideDescriptors);form.Children.Add(sparseFiles);form.Children.Add(compactIndexes);
+        form.Children.Add(metadataChecksums);form.Children.Add(wideDescriptors);form.Children.Add(sparseFiles);form.Children.Add(compactIndexes);form.Children.Add(inlineTails);
         contentLimit=Field("Лимит содержимого, ГиБ","8");imageLimit=Field("Лимит образа, МиБ","4096");
         patch=Field("Необязательный JSON-рецепт workspace-patch");
         Button("Добавить раздел",()=>Try(AddJob));form.Children.Add(list);
@@ -99,7 +100,7 @@ public sealed class PipelineWindow : Window
         string name=partition.Text.Trim();
         if(jobs.Count>=32||jobs.Any(x=>x.Partition==name)||name.Length==0)throw new ArgumentException("Проверьте имя и количество разделов.");
         jobs.Add(new(name,Absolute(workspace),(string)format.SelectedItem,mount.Text.Trim(),Units(contentLimit,1L<<30),
-            Units(imageLimit,1L<<20),(string)compression.SelectedItem,string.IsNullOrWhiteSpace(patch.Text)?null:Absolute(patch),(string)backend.SelectedItem,0,metadataChecksums.IsChecked==true,wideDescriptors.IsChecked==true,sparseFiles.IsChecked==true,compactIndexes.IsChecked==true));
+            Units(imageLimit,1L<<20),(string)compression.SelectedItem,string.IsNullOrWhiteSpace(patch.Text)?null:Absolute(patch),(string)backend.SelectedItem,0,metadataChecksums.IsChecked==true,wideDescriptors.IsChecked==true,sparseFiles.IsChecked==true,compactIndexes.IsChecked==true,inlineTails.IsChecked==true));
         RefreshJobs();status.Text="Раздел добавлен. Для изменения удалите его и добавьте снова.";
     }
     private void RefreshJobs()=>list.ItemsSource=jobs.ToArray();
