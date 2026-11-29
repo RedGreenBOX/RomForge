@@ -24,6 +24,20 @@ limit reports `freeBytes: null`. The report indicates when the backup geometry
 or backup metadata copy was used. Sparse images are expanded in the temporary
 directory, so that volume must have room for the expanded image.
 
+## Extract selected partitions
+
+```powershell
+.\RomForge.SuperCompare-win-x64.exe extract stock\super.img extracted --slot 0 system_a product_a
+```
+
+Use the exact names returned by `inspect`. The slot defaults to `0`. The parent
+directory must exist and the requested output directory must be new. The command
+writes one RAW `.img` per selected partition and publishes the output directory
+after all selected images have been copied. RAW and Android Sparse inputs are
+supported. Sparse input is expanded in the temporary directory. A partition
+whose extents refer to another physical super device requires the matching
+source image and is rejected by the single-image command.
+
 ## Build from source
 
 Use the comparator for the initial onyx stock round trip. Pass the original
