@@ -60,7 +60,7 @@ public sealed partial class ProjectWindow : Window
         BackButton.IsEnabled=idle&&step>1;
         NextButton.IsEnabled=idle&&(!executed)&&(step!=2||snapshot!=null&&ProjectPlanner.CanPrepare(snapshot));
         SaveRecipeButton.IsEnabled=idle&&step==3;
-        CancelButton.IsEnabled=running!=null;Busy.IsActive=running!=null;
+        CancelButton.IsEnabled=running!=null&&!running.IsCancellationRequested;Busy.IsActive=running!=null;
         ConfigPage.IsEnabled=idle;Candidates.IsEnabled=idle;RecipeFile.IsEnabled=idle;
     }
     private async void Browse(object sender,RoutedEventArgs e)
@@ -107,6 +107,7 @@ public sealed partial class ProjectWindow : Window
     }
     private void SaveProject(object sender,RoutedEventArgs e)
     {
+        if(closed||running!=null||picking)return;
         try
         {
             if(!Path.IsPathFullyQualified(ProjectFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь файла проекта.");
@@ -121,15 +122,15 @@ public sealed partial class ProjectWindow : Window
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
-    private void Cancel(object sender,RoutedEventArgs e){running?.Cancel();Status.Text="Запрошена отмена";}
+    private void Cancel(object sender,RoutedEventArgs e){if(closed||running==null)return;running.Cancel();RefreshButtons();Status.Text="Запрошена отмена";}
     private void SelectAllCandidates(object sender,RoutedEventArgs e)
     {
-        if(running!=null)return;
+        if(closed||running!=null||picking)return;
         Candidates.SelectAll();
     }
     private void ClearCandidates(object sender,RoutedEventArgs e)
     {
-        if(running!=null)return;
+        if(closed||running!=null||picking)return;
         Candidates.SelectedItems.Clear();
     }
     private void SelectionChanged(object sender,SelectionChangedEventArgs e)
@@ -140,6 +141,7 @@ public sealed partial class ProjectWindow : Window
     }
     private void SaveRecipe(object sender,RoutedEventArgs e)
     {
+        if(closed||running!=null||picking)return;
         try
         {
             if(!Path.IsPathFullyQualified(RecipeFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь рецепта.");

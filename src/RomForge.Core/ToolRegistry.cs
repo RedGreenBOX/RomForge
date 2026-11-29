@@ -12,7 +12,7 @@ public sealed record ToolRegistry(int SchemaVersion,IReadOnlyList<RegisteredTool
         var ids=new HashSet<string>(StringComparer.Ordinal);var rows=new List<RegisteredTool>();
         foreach(var row in registry.Tools)
         {
-            if(row.Id is not ("mkfs.erofs" or "mke2fs" or "e2fsdroid")||!ids.Add(row.Id)||
+            if(row==null||row.Id is not ("mkfs.erofs" or "mke2fs" or "e2fsdroid")||!ids.Add(row.Id)||
                 row.Spec==null||!Path.IsPathFullyQualified(row.Spec.Executable))
                 throw new InvalidDataException("Invalid or duplicate tool entry.");
             string exe=Path.GetFullPath(row.Spec.Executable);

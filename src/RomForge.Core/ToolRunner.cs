@@ -21,7 +21,7 @@ public static class ToolRunner
         ArgumentNullException.ThrowIfNull(arguments);
         if (!Path.IsPathFullyQualified(tool.Executable) || !Path.IsPathFullyQualified(workingDirectory))
             throw new ArgumentException("Absolute executable and workspace paths required.");
-        if (tool.Sha256.Length != 64 || !tool.Sha256.All(Uri.IsHexDigit))
+        if (tool.Sha256 == null || tool.Sha256.Length != 64 || !tool.Sha256.All(Uri.IsHexDigit))
             throw new ArgumentException("A pinned SHA-256 is required.");
         if (!Directory.Exists(workingDirectory)) throw new DirectoryNotFoundException(workingDirectory);
         if (OperatingSystem.IsWindows() && !string.Equals(Path.GetExtension(tool.Executable), ".exe", StringComparison.OrdinalIgnoreCase))
@@ -43,21 +43,32 @@ public static class ToolRunner
         cancellationToken.ThrowIfCancellationRequested();
         using var process = new Process { StartInfo = start };
         if (!process.Start()) throw new InvalidOperationException("Tool failed to start.");
-        process.StandardInput.Close();
-        var stdout = DrainAsync(process.StandardOutput, cancellationToken);
-        var stderr = DrainAsync(process.StandardError, cancellationToken);
+        using var drainCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var pending = new List<Task>();
         try
         {
-            await process.WaitForExitAsync(cancellationToken);
-            await Task.WhenAll(stdout, stderr);
+            process.StandardInput.Close();
+            var stdout = DrainAsync(process.StandardOutput, drainCancellation.Token);
+            var stderr = DrainAsync(process.StandardError, drainCancellation.Token);
+            pending.Add(stdout);pending.Add(stderr);pending.Add(process.WaitForExitAsync(drainCancellation.Token));
+            // Observe the first failed stream or process wait instead of blocking on exit first.
+            while(pending.Count!=0)
+            {
+                var finished=await Task.WhenAny(pending).WaitAsync(cancellationToken);
+                pending.Remove(finished);
+                await finished;
+            }
             return new ToolResult(process.ExitCode, await stdout, await stderr);
         }
         catch
         {
+            drainCancellation.Cancel();
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
-            try { await Task.WhenAll(stdout, stderr); } catch { }
+            // Cleanup must not wait indefinitely for inherited output pipes.
+            try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+            try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
             throw;
         }
     }

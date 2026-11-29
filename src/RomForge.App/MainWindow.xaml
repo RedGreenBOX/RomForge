@@ -16,7 +16,7 @@
             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                 Title="Экспериментальный режим" Message="Подготовка образов без автоматической прошивки."/>
         </StackPanel>
-        <ScrollViewer Grid.Row="1" MaxHeight="340" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="InputForm" Grid.Row="1" MaxHeight="340" VerticalScrollBarVisibility="Auto">
             <StackPanel Spacing="10">
                 <ComboBox x:Name="Operation" Header="Операция" HorizontalAlignment="Stretch" SelectedIndex="0">
                     <ComboBoxItem Content="Определение формата"/>

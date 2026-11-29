@@ -43,6 +43,19 @@ try
         throw new Exception("Invalid digest unexpectedly accepted.");
     }
     catch (ArgumentException) { }
+    try
+    {
+        string executable=OperatingSystem.IsWindows()?path+".exe":path;
+        await ToolRunner.RunAsync(new ToolSpec(executable,new string('0',64)),[],Path.GetTempPath(),new CancellationToken(true));
+        throw new Exception("Canceled tool launch unexpectedly proceeded.");
+    }
+    catch(OperationCanceledException) { }
+    try
+    {
+        ToolRegistry.Validate(new(1,[null!]));
+        throw new Exception("Null tool registry row accepted.");
+    }
+    catch(InvalidDataException) { }
 }
 finally { File.Delete(path); }
 FormatChecks.Run();

@@ -43,19 +43,19 @@ public sealed class PipelineWindow : Window
         foreach(string id in new[]{"mkfs.erofs","mke2fs","e2fsdroid"})
         {
             var exe=Field(id+" — абсолютный путь EXE");var hash=Field("Ожидаемый SHA-256 (из доверенного источника)");
-            tools.Add(id,(exe,hash));Button("Выбрать "+id,async()=>await Pick(exe,false));
+            tools.Add(id,(exe,hash));AsyncButton("Выбрать "+id,()=>Pick(exe,false));
         }
         registryPath=Field("Путь JSON-реестра");
         Button("Загрузить реестр",()=>Try(()=>LoadRegistry()));
-        Button("Проверить SHA-256",async()=>{try{var registry=Registry();await Run(t=>registry.Verify(t),Show);}catch(Exception e){status.Text=e.Message;}});
+        AsyncButton("Проверить SHA-256",()=>{var registry=Registry();return Run(t=>Task.FromResult(registry.Verify(t)),Show);});
         Button("Сохранить новый реестр",()=>Try(()=>{Registry().SaveNew(Absolute(registryPath));status.Text="Реестр сохранён";}));
         Heading("2. Исходный Super и лимиты");
-        super=Field("RAW Super");Button("Выбрать Super",async()=>await Pick(super,false));
+        super=Field("RAW Super");AsyncButton("Выбрать Super",()=>Pick(super,false));
         slot=Field("Слот","0");superLimit=Field("Лимит Super, ГиБ","32");reserve=Field("Резерв, МиБ","1024");
         total=Field("Суммарный лимит содержимого, ГиБ","32");
         Heading("3. Разделы для пересборки");
         partition=Field("Точное имя раздела (например system_a)");
-        workspace=Field("Папка рабочей области");Button("Выбрать workspace",async()=>await Pick(workspace,true));
+        workspace=Field("Папка рабочей области");AsyncButton("Выбрать workspace",()=>Pick(workspace,true));
         mount=Field("Точка монтирования","/system");form.Children.Add(backend);form.Children.Add(format);form.Children.Add(compression);
         form.Children.Add(metadataChecksums);form.Children.Add(wideDescriptors);form.Children.Add(sparseFiles);form.Children.Add(compactIndexes);form.Children.Add(inlineTails);
         contentLimit=Field("Лимит содержимого, ГиБ","8");imageLimit=Field("Лимит образа, МиБ","4096");
@@ -65,9 +65,9 @@ public sealed class PipelineWindow : Window
         Heading("4. Предпросмотр, экспорт и запуск");
         recipePath=Field("Новый JSON-файл Pipeline-рецепта");
         output=Field("Новая выходная папка");
-        Button("Сформировать предпросмотр",async()=>await Generate(false,false));
-        Button("Сохранить новый рецепт",async()=>await Generate(true,false));
-        Button("Собрать экспериментальный Super",async()=>await Generate(false,true));
+        AsyncButton("Сформировать предпросмотр",()=>Generate(false,false));
+        AsyncButton("Сохранить новый рецепт",()=>Generate(true,false));
+        AsyncButton("Собрать экспериментальный Super",()=>Generate(false,true));
         form.Children.Add(report);status.Text="Укажите проверенные инструменты и рабочие области.";
     }
     private void SetFormEnabled(bool enabled)
@@ -80,6 +80,16 @@ public sealed class PipelineWindow : Window
     {var t=new TextBox{Header=header,Text=value};form.Children.Add(t);return t;}
     private void Button(string label,Action action)
     {var b=new Button{Content=label};b.Click+=(_,_)=>{if(running==null&&!picking)action();};form.Children.Add(b);}
+    private void AsyncButton(string label,Func<Task> action)
+    {
+        var b=new Button{Content=label};
+        b.Click+=async(_,_)=>
+        {
+            if(closed||running!=null||picking)return;
+            try{await action();}catch(Exception e){if(!closed)status.Text=e.Message;}
+        };
+        form.Children.Add(b);
+    }
     private static string Absolute(TextBox box)
     {
         string s=box.Text.Trim();if(!Path.IsPathFullyQualified(s))throw new ArgumentException("Укажите абсолютный путь: "+box.Header);
@@ -134,7 +144,7 @@ public sealed class PipelineWindow : Window
     {
         string s=JsonSerializer.Serialize(value,Json);report.Text=s.Length<=512*1024?s:s[..(512*1024)]+"\n…";
     }
-    private async Task Run<T>(Func<CancellationToken,T> action,Action<T> display)
+    private async Task Run<T>(Func<CancellationToken,Task<T>> action,Action<T> display)
     {
         if(running!=null||picking)return;
         using var cts=new CancellationTokenSource();running=cts;SetFormEnabled(false);cancel.IsEnabled=true;
@@ -156,15 +166,15 @@ public sealed class PipelineWindow : Window
             if(execute)
             {
                 var dialog=new ContentDialog{Title="Экспериментальная сборка",Content="Собрать новый Super из выбранных рабочих областей? Результат не разрешён к прошивке.",PrimaryButtonText="Собрать",CloseButtonText="Отмена",XamlRoot=form.XamlRoot};
-                picking=true;
+                picking=true;SetFormEnabled(false);
                 try{if(await dialog.ShowAsync()!=ContentDialogResult.Primary||closed)return;}
-                finally{picking=false;}
+                finally{picking=false;if(!closed)SetFormEnabled(true);}
             }
-            await Run<object>(t=>
+            await Run<object>(async t=>
             {
                 var preview=PipelineRecipeGenerator.Generate(draft,registry,t);
                 if(save){t.ThrowIfCancellationRequested();PipelineRecipeGenerator.SaveRecipe(destination!,preview);}
-                if(execute)return PortPipelineExecutor.RunAsync(draft.SourceSuper,destination!,preview.Recipe,t).GetAwaiter().GetResult();
+                if(execute)return await PortPipelineExecutor.RunAsync(draft.SourceSuper,destination!,preview.Recipe,t);
                 return preview;
             },Show);
         }

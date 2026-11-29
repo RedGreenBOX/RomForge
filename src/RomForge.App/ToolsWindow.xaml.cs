@@ -50,7 +50,8 @@ public sealed partial class ToolsWindow : Window
         }
     }
     private void Error(Exception e){if(!closed)Status.Text=e.Message;}
-    private void Cancel(object sender,RoutedEventArgs e)=>running?.Cancel();
+    private void Cancel(object sender,RoutedEventArgs e)
+    {if(closed||running==null)return;running.Cancel();CancelButton.IsEnabled=false;Status.Text="Запрошена отмена…";}
     private async void Browse(object sender,RoutedEventArgs e)
     {
         if(running!=null||picking||sender is not Button b)return;
@@ -137,6 +138,7 @@ public sealed partial class ToolsWindow : Window
     private TextEditPreview? preview;
     private async void PreviewConfig(object sender,RoutedEventArgs e)
     {
+        if(closed||running!=null||picking)return;
         try
         {
             var r=CaptureEdit();preview=null;previewRequest=null;workspacePreview=null;
@@ -192,6 +194,8 @@ public sealed partial class ToolsWindow : Window
     }
     private async void LoadSuper(object sender,RoutedEventArgs e)
     {
+        if(closed||running!=null||picking)return;
+        metadata=null;layoutImage=null;layoutSlot=null;sizes.Clear();Partitions.ItemsSource=null;
         try
         {
             string path=Required(SuperPath.Text);string slot=SuperSlot.Text.Trim();
