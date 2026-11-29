@@ -10,11 +10,17 @@ public sealed partial class MainWindow : Window
     private CancellationTokenSource? running;
     private bool closed;
     private ProjectWindow? wizard;
+    private ToolsWindow? tools;
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1000,850));
         Closed+=(_,_)=>{closed=true;running?.Cancel();};
+    }
+    private void OpenTools(object sender,RoutedEventArgs e)
+    {
+        if(tools==null){tools=new ToolsWindow();tools.Closed+=(_,_)=>tools=null;}
+        tools.Activate();
     }
     private void OpenWizard(object sender,RoutedEventArgs e)
     {

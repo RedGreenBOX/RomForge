@@ -1,0 +1,99 @@
+<Window x:Class="RomForge.App.ToolsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="RomForge — инструменты">
+    <Grid Padding="20" RowSpacing="12">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Text="Инструменты образов" Style="{StaticResource TitleTextBlockStyle}"/>
+        <Pivot Grid.Row="1" x:Name="Tabs">
+            <PivotItem Header="Файлы IMG">
+                <Grid RowSpacing="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="160"/></Grid.RowDefinitions>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ImagePath" Header="RAW EROFS / EXT4"/>
+                        <Button Grid.Column="1" Content="Обзор…" Tag="image" Click="Browse" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <Grid Grid.Row="1" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="VirtualPath" Text="/" Header="Путь внутри образа"/>
+                        <Button Grid.Column="1" Content="Открыть" Click="ListImage" VerticalAlignment="Bottom"/>
+                        <Button Grid.Column="2" Content="Вверх" Click="ParentImage" VerticalAlignment="Bottom"/>
+                        <Button Grid.Column="3" Content="Свойства" Click="InspectNode" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <ListView Grid.Row="2" x:Name="ImageEntries" DisplayMemberPath="Label" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OpenNode"/>
+                    <Grid Grid.Row="3" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ExtractPath" Header="Новый файл назначения (до 4 ГиБ)"/>
+                        <Button Grid.Column="1" Content="Извлечь выбранный" Click="ExtractNode" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <TextBox Grid.Row="4" x:Name="ImageReport" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                </Grid>
+            </PivotItem>
+            <PivotItem Header="Build.prop / Fstab">
+                <Grid RowSpacing="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ConfigPath" Header="Извлечённый текстовый файл"/>
+                        <Button Grid.Column="1" Content="Обзор…" Tag="config" Click="Browse" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <ComboBox Grid.Row="1" x:Name="ConfigKind" Header="Тип" SelectedIndex="0">
+                        <ComboBoxItem Content="build.prop"/><ComboBoxItem Content="fstab"/>
+                    </ComboBox>
+                    <Grid Grid.Row="2" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="EditKey" Header="Ключ свойства / источник Fstab"/>
+                        <TextBox Grid.Column="1" x:Name="EditMount" Header="Точка монтирования (Fstab)"/>
+                    </Grid>
+                    <Grid Grid.Row="3" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="EditExpected" Header="Исходное значение"/>
+                        <TextBox Grid.Column="1" x:Name="EditReplacement" Header="Новое значение"/>
+                        <Button Grid.Column="2" Content="Предпросмотр" Click="PreviewConfig" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <TextBox Grid.Row="4" x:Name="ConfigReport" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                    <Grid Grid.Row="5" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ConfigOutput" Header="Новый путь файла или JSON-рецепта"/>
+                        <Button Grid.Column="1" Content="Рецепт" Click="SaveConfigRecipe" VerticalAlignment="Bottom"/>
+                        <Button Grid.Column="2" Content="Сохранить копию" Click="ApplyConfig" VerticalAlignment="Bottom"/>
+                    </Grid>
+                </Grid>
+            </PivotItem>
+            <PivotItem Header="Разметка Super">
+                <Grid RowSpacing="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="180"/></Grid.RowDefinitions>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="100"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="SuperPath" Header="RAW Super"/>
+                        <Button Grid.Column="1" Content="Обзор…" Tag="super" Click="Browse" VerticalAlignment="Bottom"/>
+                        <TextBox Grid.Column="2" x:Name="SuperSlot" Text="0" Header="Слот"/>
+                        <Button Grid.Column="3" Content="Загрузить" Click="LoadSuper" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <ListView Grid.Row="1" x:Name="Partitions" DisplayMemberPath="Label" SelectionMode="Single" SelectionChanged="PartitionSelected"/>
+                    <Grid Grid.Row="2" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="NewSize" Header="Размер выбранного раздела, байт"/>
+                        <Button Grid.Column="1" Content="Изменить" Click="SetSize" VerticalAlignment="Bottom"/>
+                        <Button Grid.Column="2" Content="Сбросить" Click="ResetSizes" VerticalAlignment="Bottom"/>
+                        <TextBox Grid.Column="3" x:Name="Reserve" Header="Резерв, байт" Text="0"/>
+                    </Grid>
+                    <Grid Grid.Row="3" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Button Content="Рассчитать" Click="PlanSuper" VerticalAlignment="Bottom"/>
+                        <TextBox Grid.Column="1" x:Name="LayoutOutput" Header="Новый файл отчёта JSON"/>
+                        <Button Grid.Column="2" Content="Сохранить отчёт" Click="SaveLayout" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <TextBox Grid.Row="4" x:Name="LayoutReport" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                </Grid>
+            </PivotItem>
+        </Pivot>
+        <Grid Grid.Row="2" ColumnSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Button x:Name="CancelButton" Content="Отмена" Click="Cancel" IsEnabled="False"/>
+            <ProgressRing Grid.Column="1" x:Name="Busy" Width="24" Height="24" IsActive="False"/>
+            <TextBlock Grid.Column="2" x:Name="Status" Text="Только экспериментальная обработка. Без прошивки." TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </Grid>
+    </Grid>
+</Window>
