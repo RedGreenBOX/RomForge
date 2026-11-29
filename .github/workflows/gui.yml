@@ -50,3 +50,4 @@ jobs:
           name: RomForge-GUI-${{ matrix.rid }}
           path: gui-out/
           if-no-files-found: error
+          retention-days: 1
