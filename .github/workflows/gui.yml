@@ -4,13 +4,18 @@ on:
     branches: [main]
     paths:
       - 'src/**'
+      - 'profiles/**'
       - '.github/workflows/gui.yml'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: gui-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   publish:
     runs-on: windows-latest
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +31,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
+      - name: SDK diagnostics
+        run: dotnet --info
       - name: Publish GUI
         shell: pwsh
         run: |
@@ -33,6 +40,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.platform }} --self-contained true -o gui-out
           if (!(Test-Path gui-out/RomForge.exe)) { throw 'Missing GUI executable' }
+          $root = (Resolve-Path gui-out).Path
+          Get-ChildItem $root -File -Recurse | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content -Encoding utf8 gui-out/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: RomForge-GUI-${{ matrix.rid }}

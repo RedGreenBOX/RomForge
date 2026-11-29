@@ -11,6 +11,8 @@ static byte[] Magic(int offset, uint magic)
     BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset), magic);
     return data;
 }
+async Task ProbeAndToolChecks()
+{
 Check("CrAU"u8.ToArray(), ImageKind.Payload);
 Check("ANDROID!"u8.ToArray(), ImageKind.Boot);
 Check("VNDRBOOT"u8.ToArray(), ImageKind.VendorBoot);
@@ -58,20 +60,37 @@ try
     catch(InvalidDataException) { }
 }
 finally { File.Delete(path); }
-FormatChecks.Run();
-SparseWriterChecks.Run();
-await SuperMetadataChecks.Run();
-PayloadExtractionChecks.Run();
-await RomArchiveChecks.Run();
-FileSystemChecks.Run();
-BootExtChecks.Run();
-FstabChecks.Run();
-CompatibilityChecks.Run();
-await PortChecks.Run();
-VirtualImageChecks.Run();
-PatchCodecChecks.Run();
-ErofsAdvancedChecks.Run();
-AvbBudgetChecks.Run();
-await FixedSuperChecks.Run();
-Console.WriteLine("Smoke and format checks passed");
+}
+static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;};
+(string Name,Func<Task> Run)[] groups=
+[
+    ("probe-tools",ProbeAndToolChecks),("formats",Sync(FormatChecks.Run)),
+    ("sparse",Sync(SparseWriterChecks.Run)),("super-metadata",SuperMetadataChecks.Run),
+    ("payload",Sync(PayloadExtractionChecks.Run)),("archive",RomArchiveChecks.Run),
+    ("filesystem",Sync(FileSystemChecks.Run)),("boot-ext",Sync(BootExtChecks.Run)),
+    ("fstab",Sync(FstabChecks.Run)),("compatibility",Sync(CompatibilityChecks.Run)),
+    ("port",PortChecks.Run),("virtual-image",Sync(VirtualImageChecks.Run)),
+    ("patch-codec",Sync(PatchCodecChecks.Run)),("erofs",Sync(ErofsAdvancedChecks.Run)),
+    ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
+    ("native-writers",Sync(NativeWriterChecks.Run))
+];
+if(args.Length==1&&args[0]=="--list")
+{
+    foreach(var group in groups)Console.WriteLine(group.Name);
+    return 0;
+}
+if(args.Length!=0&&args.Any(a=>!groups.Any(g=>g.Name==a)))
+{
+    Console.Error.WriteLine("Unknown smoke group. Use --list.");return 2;
+}
+var selected=groups.Where(g=>args.Length==0||args.Contains(g.Name,StringComparer.Ordinal)).ToArray();
+int failed=0;
+foreach(var group in selected)
+{
+    Console.WriteLine($"[RUN] {group.Name}");
+    try{await group.Run();Console.WriteLine($"[PASS] {group.Name}");}
+    catch(Exception error){failed++;Console.Error.WriteLine($"[FAIL] {group.Name}: {error}");}
+}
+Console.WriteLine($"Smoke groups: {selected.Length-failed}/{selected.Length} passed, {failed} failed.");
+return failed==0?0:1;
 

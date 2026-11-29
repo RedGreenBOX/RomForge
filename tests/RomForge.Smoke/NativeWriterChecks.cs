@@ -1,0 +1,61 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using RomForge.Core;
+
+internal static class NativeWriterChecks
+{
+    private static string Hash(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
+    public static void Run()
+    {
+        var temp=Directory.CreateTempSubdirectory("romforge-native-");
+        try
+        {
+            byte[] repeated=Enumerable.Repeat((byte)0x41,16384).ToArray();
+            byte[] shortFile="abc"u8.ToArray();
+            string Workspace(string format)
+            {
+                string path=Directory.CreateDirectory(Path.Combine(temp.FullName,format)).FullName;
+                string blobs=Directory.CreateDirectory(Path.Combine(path,"blobs")).FullName;
+                var rows=new List<WorkspaceEntry>{new("/",new("",1,0x41ed,0,0,0),null,null,null,[],"directory","read")};
+                void Add(string name,byte[] data,ulong id)
+                {
+                    string blob=$"{id:D8}.bin";
+                    File.WriteAllBytes(Path.Combine(blobs,blob),data);
+                    rows.Add(new("/"+name,new(name,id,0x81a4,1000,2000,(ulong)data.Length),blob,Hash(data),null,[],"exported","read"));
+                }
+                Add("repeat",repeated,2);Add("small",shortFile,3);Add("empty",[],4);
+                File.WriteAllText(Path.Combine(path,"workspace.json"),JsonSerializer.Serialize(
+                    new WorkspaceManifest(1,format,true,repeated.Length+shortFile.Length,rows,false),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                return path;
+            }
+            void Verify(string path)
+            {
+                using var stream=File.OpenRead(path);
+                var reader=new VirtualImageReader(stream);
+                foreach(var (name,expected) in new (string,byte[])[]{("repeat",repeated),("small",shortFile),("empty",[])})
+                {
+                    var node=reader.Find("/"+name)??throw new Exception("Missing "+name);
+                    if(node.Uid!=1000||node.Gid!=2000||node.Mode!=0x81a4)throw new Exception("Metadata mismatch.");
+                    using var result=new MemoryStream();
+                    reader.CopyFile(node,result,expected.Length);
+                    if(!result.ToArray().SequenceEqual(expected))throw new Exception("Content mismatch: "+name);
+                }
+            }
+            string ext=Workspace("EXT"),erofs=Workspace("EROFS");
+            string Digest(string path)=>Hash(File.ReadAllBytes(Path.Combine(path,"workspace.json")));
+            const long budget=2*1024*1024;
+            string extImage=Path.Combine(temp.FullName,"ext.img");
+            NativeExt4Writer.Build(ext,extImage,new(1,Digest(ext),budget,budget,0));
+            Verify(extImage);
+            string flat=Path.Combine(temp.FullName,"flat.img");
+            NativeErofsWriter.Build(erofs,flat,new(1,Digest(erofs),budget,budget,0));
+            Verify(flat);
+            string compressed=Path.Combine(temp.FullName,"compressed.img");
+            NativeErofsWriter.Build(erofs,compressed,new(1,Digest(erofs),budget,budget,0,"lz4",true,true));
+            Verify(compressed);
+            Console.WriteLine("3 synthetic native image roundtrips passed");
+        }
+        finally{temp.Delete(true);}
+    }
+}

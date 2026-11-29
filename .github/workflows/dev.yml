@@ -12,6 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 35
     permissions:
       contents: write
     steps:
@@ -21,6 +22,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
+      - name: SDK diagnostics
+        run: dotnet --info
       - name: Run core smoke tests
         run: dotnet run --project tests/RomForge.Smoke -c Release
       - name: Publish Windows CLI
@@ -35,6 +38,19 @@ jobs:
             }
             Move-Item "dev/$rid/RomForge.SuperCompare.exe" "dev/RomForge.SuperCompare-$rid.exe"
           }
+      - name: Generate executable checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dev/*.exe | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content -Encoding ascii dev/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RomForge-CLI-dev
+          path: |
+            dev/*.exe
+            dev/SHA256SUMS.txt
+          if-no-files-found: error
       - name: Publish rolling prerelease
         if: github.ref == 'refs/heads/main'
         env:
@@ -49,7 +65,7 @@ jobs:
             exit 0
           fi
 
-          assets=(dev/RomForge.SuperCompare-win-x64.exe dev/RomForge.SuperCompare-win-arm64.exe)
+          assets=(dev/RomForge.SuperCompare-win-x64.exe dev/RomForge.SuperCompare-win-arm64.exe dev/SHA256SUMS.txt)
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
               echo "Missing executable: $asset" >&2

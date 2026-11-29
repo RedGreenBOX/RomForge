@@ -1,5 +1,13 @@
 # Roadmap
-The core smoke tests and standalone SuperCompare CLI are available. Windows dev builds are published by GitHub Actions. Device validation is pending.
+The core smoke runner and standalone SuperCompare CLI are implemented. GitHub Actions is configured to build Windows dev releases, but recent runs failed before usable logs were available; successful compilation and device validation remain pending.
+
+## Verification status
+- [x] Static audit and hardening passes across format readers, archive import, workspace/pipeline, native writers and GUI cancellation.
+- [x] Named smoke groups with aggregate failures and synthetic native filesystem roundtrip fixtures.
+- [ ] Confirm successful CI on Windows/Linux and GUI x64/ARM64.
+- [ ] Verify actual release artifacts and real onyx firmware roundtrips.
+- [ ] Independent device/region/rollback/AVB and hardware validation; experimental outputs are not flash-approved.
+
 - [x] 1. Define test target and stable stack.
 - [x] 2. Static audit of supplied MIK distribution, capability mapping.
 - [ ] 3. Import previous prototype, implement WinUI 3 UI and validate build on Windows x64/ARM64.
