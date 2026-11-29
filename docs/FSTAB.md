@@ -1,0 +1,2 @@
+# Android Fstab inspection
+Read-only five-column fs_mgr syntax, comment support, mount and manager flag preservation, logical/slotselect/first_stage_mount/AVB indicators. Compare explicitly mapped image formats with mount point candidates, allowing alternate entries. EXT classification covers the family, not exact ext2/ext3/ext4 compatibility. No parsing device-tree fstab, recovery-specific extended syntax, flag semantics validation, kernel feature validation, automatic edits, mounting or AVB changes. CLI: RomForge.SuperCompare fstab-inspect FSTAB. Synthetic tests only.

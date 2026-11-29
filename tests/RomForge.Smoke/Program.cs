@@ -52,5 +52,6 @@ PayloadExtractionChecks.Run();
 await RomArchiveChecks.Run();
 FileSystemChecks.Run();
 BootExtChecks.Run();
+FstabChecks.Run();
 Console.WriteLine("Smoke and format checks passed");
 

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var fstabInspect = args.Length > 0 && args[0] == "fstab-inspect";
 var bootInspect = args.Length > 0 && args[0] == "boot-inspect";
 var dtboInspect = args.Length > 0 && args[0] == "dtbo-inspect";
 var extList = args.Length > 0 && args[0] == "ext-list";
@@ -14,7 +15,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = bootInspect || dtboInspect ? args.Length == 2
+var valid = fstabInspect ? args.Length == 2
+    : bootInspect || dtboInspect ? args.Length == 2
     : extList ? args.Length == 2 || args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : fsInspect ? args.Length == 2
     : erofsList ? args.Length == 2 || args.Length == 3 && ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
@@ -36,6 +38,7 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare boot-inspect BOOT.img");
     Console.Error.WriteLine("       RomForge.SuperCompare dtbo-inspect DTBO.img");
     Console.Error.WriteLine("       RomForge.SuperCompare ext-list RAW.img [INODE]");
+    Console.Error.WriteLine("       RomForge.SuperCompare fstab-inspect FSTAB");
     return 2;
 }
 
@@ -48,6 +51,13 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (fstabInspect)
+    {
+        using var reader = File.OpenText(args[1]);
+        var entries = FstabReader.Read(reader);
+        Console.WriteLine(JsonSerializer.Serialize(entries, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return 0;
+    }
     if (bootInspect || dtboInspect || extList)
     {
         await using var image = File.OpenRead(args[1]);

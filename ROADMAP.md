@@ -12,6 +12,7 @@ The core smoke tests and standalone SuperCompare CLI are available. Windows dev 
 - [ ] 7. Boot/DTBO, device and ROM profiles, stock firmware inventory.
   - Read-only GKI v3/v4 boot/vendor_boot and DT table v0 inspection added; editing, legacy formats, validation and firmware inventory remain open.
 - [ ] 8. HAL/VINTF, ABI and SELinux compatibility diagnostics.
+  - Initial Android Fstab reader and explicit mount-point/filesystem comparison; no automatic edits.
 - [ ] 9. Declarative Oplus/AOSPA adapters and reviewable patches.
 - [ ] 10. Rebuild, AVB and dynamic partition validation, installer export.
 - [ ] 11. Physical onyx testing: boot, radio, camera, fingerprint, power and recovery.
