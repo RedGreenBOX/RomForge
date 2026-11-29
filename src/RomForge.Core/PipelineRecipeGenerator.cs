@@ -52,6 +52,10 @@ public static class PipelineRecipeGenerator
                 throw new InvalidDataException("Workspace is not eligible for current rebuild backend: "+job.Partition);
             if(manifest.Entries.Select(e=>e.Node.Id).Distinct().Count()!=manifest.Entries.Count)
                 throw new InvalidDataException("Current rebuild backend cannot restore hardlinks.");
+            var metadataAssessment=AndroidMetadataExporter.Assess(manifest,job.MountPoint,token);
+            if(!metadataAssessment.Representable)
+                throw new InvalidDataException("Metadata not representable for "+job.Partition+": "+
+                    string.Join("; ",metadataAssessment.Issues.Take(8).Select(x=>x.Path+" "+x.Code)));
             WorkspacePatchRecipe? patch=null;
             if(!string.IsNullOrWhiteSpace(job.PatchFile))
             {

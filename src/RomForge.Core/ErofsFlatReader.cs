@@ -42,7 +42,7 @@ public sealed partial class ErofsFlatReader
         if((inode.Mode&0xf000)!=0x8000||!output.CanWrite||ReferenceEquals(output,image)||maxBytes<0)
             throw new ArgumentException("Regular file and separate output required.");
         if(inode.Size>(ulong)maxBytes)throw new InvalidDataException("File output limit exceeded.");
-        if(inode.DataLayout==1)
+        if(inode.DataLayout is 1 or 3)
         {
             CopyLegacyCompressed(inode,output,token);
             return;

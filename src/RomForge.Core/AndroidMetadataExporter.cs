@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 namespace RomForge.Core;
 
+public sealed record MetadataAssessment(bool Representable,IReadOnlyList<string> Configs,IReadOnlyList<string> Contexts,IReadOnlyList<MetadataExportIssue> Issues);
 public sealed record MetadataExportIssue(string Path,string Code);
 public sealed record AndroidMetadataExportResult(string Directory,int Entries,int FsConfigRows,int ContextRows,
     bool Representable,bool RoundtripVerified,IReadOnlyList<MetadataExportIssue> Issues);
@@ -26,6 +27,31 @@ public static class AndroidMetadataExporter
     }
 
     public static AndroidMetadataExportResult Export(WorkspaceManifest manifest,string mountPoint,string output,CancellationToken token=default)
+    {
+        var assessment=Evaluate(manifest,mountPoint,token);
+        var configs=assessment.Configs;var contexts=assessment.Contexts;var issues=assessment.Issues;
+        bool representable=assessment.Representable;
+        output=Path.TrimEndingDirectorySeparator(Path.GetFullPath(output));
+        if(Path.Exists(output))throw new IOException("Output already exists.");
+        string parent=Directory.GetParent(output)?.FullName??throw new IOException("Missing output parent.");
+        if(!Directory.Exists(parent))throw new DirectoryNotFoundException(parent);
+        string stage=Path.Combine(parent,".romforge-meta-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stage);
+        try
+        {
+            string suffix=representable?"":".preview";
+            File.WriteAllLines(Path.Combine(stage,"fs_config"+suffix),configs,new UTF8Encoding(false));
+            File.WriteAllLines(Path.Combine(stage,"file_contexts"+suffix),contexts,new UTF8Encoding(false));
+            var result=new AndroidMetadataExportResult(output,manifest.Entries.Count,configs.Count,contexts.Count,representable,false,issues);
+            using(var report=File.Create(Path.Combine(stage,"metadata-report.json")))
+                JsonSerializer.Serialize(report,result,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
+            token.ThrowIfCancellationRequested();Directory.Move(stage,output);return result;
+        }
+        finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+    }
+    public static MetadataAssessment Assess(WorkspaceManifest manifest,string mountPoint,CancellationToken token=default)
+        =>Evaluate(manifest,mountPoint,token);
+    private static MetadataAssessment Evaluate(WorkspaceManifest manifest,string mountPoint,CancellationToken token)
     {
         if(manifest.Format is not ("EROFS" or "EXT")||manifest.SchemaVersion!=1||manifest.Entries.Count is <1 or >100000)
             throw new InvalidDataException("Unsupported workspace.");
@@ -92,23 +118,7 @@ public static class AndroidMetadataExporter
         }
         if(!seen.Contains("/"))Issue("/","missing-root");
         bool representable=issues.Count==0&&configs.Count==manifest.Entries.Count&&contexts.Count==manifest.Entries.Count;
-        output=Path.TrimEndingDirectorySeparator(Path.GetFullPath(output));
-        if(Path.Exists(output))throw new IOException("Output already exists.");
-        string parent=Directory.GetParent(output)?.FullName??throw new IOException("Missing output parent.");
-        if(!Directory.Exists(parent))throw new DirectoryNotFoundException(parent);
-        string stage=Path.Combine(parent,".romforge-meta-"+Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(stage);
-        try
-        {
-            string suffix=representable?"":".preview";
-            File.WriteAllLines(Path.Combine(stage,"fs_config"+suffix),configs,new UTF8Encoding(false));
-            File.WriteAllLines(Path.Combine(stage,"file_contexts"+suffix),contexts,new UTF8Encoding(false));
-            var result=new AndroidMetadataExportResult(output,manifest.Entries.Count,configs.Count,contexts.Count,representable,false,issues.AsReadOnly());
-            using(var report=File.Create(Path.Combine(stage,"metadata-report.json")))
-                JsonSerializer.Serialize(report,result,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
-            token.ThrowIfCancellationRequested();Directory.Move(stage,output);return result;
-        }
-        finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+        return new(representable,configs.AsReadOnly(),contexts.AsReadOnly(),issues.AsReadOnly());
     }
     private static bool ValidPath(string path)=>path=="/"||
         path.StartsWith('/')&&path.Length<=4096&&path[1..].Split('/').All(p=>

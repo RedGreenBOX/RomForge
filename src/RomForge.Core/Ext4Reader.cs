@@ -49,7 +49,7 @@ public sealed class Ext4Reader
         return new(n,mode,(uint)U16(b,2)|((uint)U16(b,120)<<16),(uint)U16(b,24)|((uint)U16(b,122)<<16),size,U32(b,32),U16(b,26));
     }
     public Ext4Inode ReadInode(uint n)=>Parse(n,RawInode(n));
-    private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b)
+    private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b,CancellationToken token)
     {
         if((inode.Flags&0x10000804)!=0)throw new NotSupportedException("Compressed, encrypted or inline EXT data.");
         ulong blocks=inode.Size/info.BlockSize+(inode.Size%info.BlockSize==0?0ul:1ul);
@@ -109,15 +109,53 @@ public sealed class Ext4Reader
         }
         else
         {
-            if(blocks>12)throw new NotSupportedException("Indirect EXT blocks not implemented.");
-            for(uint i=0;i<blocks;i++){uint phys=U32(b,40+(int)i*4);Add(i,1,phys,phys==0);}
+            // Legacy block pointers: 12 direct, single, double and triple indirect.
+            ulong fanout=info.BlockSize/4;
+            ulong capacity=checked(12+fanout+fanout*fanout+fanout*fanout*fanout);
+            if(blocks>capacity)throw new InvalidDataException("Legacy EXT block capacity exceeded.");
+            var indexBlocks=new HashSet<ulong>();var dataBlocks=new HashSet<ulong>();
+            void Data(ulong logical,uint physical)
+            {
+                if(physical==0)return; // Copy emits zeroes for holes.
+                if(physical>=info.BlockCount||indexBlocks.Contains(physical)||!dataBlocks.Add(physical))
+                    throw new InvalidDataException("Invalid or reused legacy EXT data block.");
+                if(dataBlocks.Count>1_000_000)throw new InvalidDataException("Legacy EXT data block limit exceeded.");
+                if(map.Count>0)
+                {
+                    var prev=map[^1];
+                    if(!prev.Zero&&prev.Logical+prev.Count==logical&&prev.Physical+prev.Count==physical)
+                    {map[^1]=(prev.Logical,prev.Count+1,prev.Physical,false);return;}
+                }
+                Add(logical,1,physical,false);
+            }
+            void Indirect(uint physical,int depth,ulong logical,ulong span)
+            {
+                token.ThrowIfCancellationRequested();
+                if(logical>=blocks||physical==0)return;
+                if(physical>=info.BlockCount||dataBlocks.Contains(physical)||indexBlocks.Count>=65536||!indexBlocks.Add(physical))
+                    throw new InvalidDataException("Invalid or reused legacy EXT index block.");
+                byte[] table=new byte[info.BlockSize];
+                ReadAt(image,(ulong)physical*info.BlockSize,table,info.FileSystemBytes);
+                ulong stride=span/fanout;
+                for(int i=0;i<(int)fanout;i++)
+                {
+                    ulong at=logical+(ulong)i*stride;
+                    if(at>=blocks)break;
+                    uint child=U32(table,i*4);
+                    if(depth==1)Data(at,child);else Indirect(child,depth-1,at,stride);
+                }
+            }
+            for(uint i=0;i<Math.Min(blocks,12ul);i++)Data(i,U32(b,40+(int)i*4));
+            Indirect(U32(b,88),1,12,fanout);
+            Indirect(U32(b,92),2,12+fanout,fanout*fanout);
+            Indirect(U32(b,96),3,12+fanout+fanout*fanout,fanout*fanout*fanout);
         }
         return map;
     }
     private void Copy(Ext4Inode inode,byte[] raw,Stream output,long maxBytes,CancellationToken token)
     {
         if(maxBytes<0||inode.Size>(ulong)maxBytes)throw new InvalidDataException("EXT output limit exceeded.");
-        var map=Map(inode,raw);byte[] buf=new byte[info.BlockSize];ulong position=0;int index=0;
+        var map=Map(inode,raw,token);byte[] buf=new byte[info.BlockSize];ulong position=0;int index=0;
         while(position<inode.Size)
         {
             token.ThrowIfCancellationRequested();ulong block=position/info.BlockSize;
