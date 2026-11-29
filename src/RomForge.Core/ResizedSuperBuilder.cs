@@ -48,6 +48,7 @@ public static class ResizedSuperBuilder
         if(actual!=SuperBuildRecipe.Digest(recipe.SourceSha256))throw new InvalidDataException("Source SHA-256 mismatch.");
         var replacements=new Dictionary<string,SuperReplacement>(StringComparer.Ordinal);
         var sizes=new Dictionary<string,ulong>(StringComparer.Ordinal);
+        Span<byte> magic=stackalloc byte[4];
         foreach(var r in recipe.Replacements)
         {
             if(!Regex.IsMatch(r.Partition,@"\A(?:system|system_ext|product|vendor|odm|vendor_dlkm|odm_dlkm|system_dlkm|my_[a-z0-9_]+)(?:_[ab])?\z",RegexOptions.CultureInvariant)||
@@ -55,7 +56,7 @@ public static class ResizedSuperBuilder
             Ordinary(r.RawImage);
             using var f=File.OpenRead(r.RawImage);
             if(f.Length<512)throw new InvalidDataException("Empty or truncated replacement.");
-            Span<byte> magic=stackalloc byte[4];f.ReadExactly(magic);
+            f.ReadExactly(magic);
             if(magic.SequenceEqual(new byte[]{0x3a,0xff,0x26,0xed}))throw new InvalidDataException("Expand sparse replacement first.");
             sizes.Add(r.Partition,(ulong)f.Length);
             _=SuperBuildRecipe.Digest(r.Sha256);

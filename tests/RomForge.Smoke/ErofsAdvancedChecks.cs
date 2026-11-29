@@ -32,7 +32,7 @@ internal static class ErofsAdvancedChecks
         Check(data.ToArray().SequenceEqual("aaaaaaaaabcdef"u8.ToArray()));
         Reject<InvalidDataException>(()=>fs.CopyRegularFile(0,new MemoryStream(),13));
         W16(img,map+4,2);Reject<NotSupportedException>(()=>fs.ReadLegacyClusters(0));W16(img,map+4,0);
-        W16(img,index+2,1);Reject<NotSupportedException>(()=>fs.ReadLegacyClusters(0));W16(img,index+2,0);
+        W16(img,index+2,1);Reject<InvalidDataException>(()=>fs.ReadLegacyClusters(0));W16(img,index+2,0);
         W32(img,index+4,6);Reject<InvalidDataException>(()=>fs.ReadLegacyClusters(0));W32(img,index+4,3);
         img[x+17]=128;Reject<NotSupportedException>(()=>fs.ReadXattrs(0));img[x+17]=6;
         img[x+4]=100;Reject<InvalidDataException>(()=>fs.ReadXattrs(0));img[x+4]=1;

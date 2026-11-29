@@ -70,6 +70,11 @@ public sealed class PipelineWindow : Window
         Button("Собрать экспериментальный Super",async()=>await Generate(false,true));
         form.Children.Add(report);status.Text="Укажите проверенные инструменты и рабочие области.";
     }
+    private void SetFormEnabled(bool enabled)
+    {
+        foreach(var child in form.Children)
+            if(child is Control control)control.IsEnabled=enabled;
+    }
     private void Heading(string text)=>form.Children.Add(new TextBlock{Text=text,FontSize=18,Margin=new Thickness(0,12,0,0)});
     private TextBox Field(string header,string value="")
     {var t=new TextBox{Header=header,Text=value};form.Children.Add(t);return t;}
@@ -107,7 +112,7 @@ public sealed class PipelineWindow : Window
     private void Try(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}
     private async Task Pick(TextBox target,bool folder)
     {
-        picking=true;form.IsEnabled=false;
+        picking=true;SetFormEnabled(false);
         try
         {
             var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -123,7 +128,7 @@ public sealed class PipelineWindow : Window
             }
         }
         catch(Exception e){if(!closed)status.Text=e.Message;}
-        finally{picking=false;if(!closed)form.IsEnabled=true;}
+        finally{picking=false;if(!closed)SetFormEnabled(true);}
     }
     private void Show(object value)
     {
@@ -132,12 +137,12 @@ public sealed class PipelineWindow : Window
     private async Task Run<T>(Func<CancellationToken,T> action,Action<T> display)
     {
         if(running!=null||picking)return;
-        using var cts=new CancellationTokenSource();running=cts;form.IsEnabled=false;cancel.IsEnabled=true;
+        using var cts=new CancellationTokenSource();running=cts;SetFormEnabled(false);cancel.IsEnabled=true;
         status.Text="Выполняется…";
         try{var value=await Task.Run(()=>action(cts.Token),cts.Token);if(!closed){display(value);status.Text="Готово. Не для прошивки.";}}
         catch(OperationCanceledException){if(!closed)status.Text="Отменено";}
         catch(Exception e){if(!closed)status.Text=e.Message;}
-        finally{running=null;if(!closed){form.IsEnabled=true;cancel.IsEnabled=false;}}
+        finally{running=null;if(!closed){SetFormEnabled(true);cancel.IsEnabled=false;}}
     }
     private async Task Generate(bool save,bool execute)
     {

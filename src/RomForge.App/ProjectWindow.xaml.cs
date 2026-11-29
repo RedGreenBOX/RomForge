@@ -36,7 +36,7 @@ public sealed partial class ProjectWindow : Window
             BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024)));
     }
     private string[] Selected()=>Candidates.SelectedItems.OfType<CandidateRow>().Select(x=>x.Partition).ToArray();
-    private ProjectAnalysis Current()
+    private ProjectAnalysis CurrentAnalysis()
     {
         var current=snapshot??throw new InvalidOperationException("Сначала выполните анализ.");
         if(Capture()!=current.Project)throw new InvalidOperationException("Параметры изменились. Повторите анализ.");
@@ -143,7 +143,7 @@ public sealed partial class ProjectWindow : Window
         try
         {
             if(!Path.IsPathFullyQualified(RecipeFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь рецепта.");
-            ProjectPlanner.SaveRecipe(Current(),Selected(),RecipeFile.Text.Trim());Status.Text="Рецепт сохранён";
+            ProjectPlanner.SaveRecipe(CurrentAnalysis(),Selected(),RecipeFile.Text.Trim());Status.Text="Рецепт сохранён";
         }
         catch(Exception error){Status.Text=error.Message;}
     }
@@ -154,7 +154,7 @@ public sealed partial class ProjectWindow : Window
         {
             try
             {
-                Review.Text=JsonSerializer.Serialize(ProjectPlanner.CreateRecipe(Current(),Selected()),Json);
+                Review.Text=JsonSerializer.Serialize(ProjectPlanner.CreateRecipe(CurrentAnalysis(),Selected()),Json);
                 ShowStep(3);Status.Text="Проверьте рецепт";
             }
             catch(Exception error){Status.Text=error.Message;}
@@ -181,7 +181,7 @@ public sealed partial class ProjectWindow : Window
             }
             else
             {
-                var current=Current();var selected=Selected();Status.Text="Подготовка рабочего комплекта…";
+                var current=CurrentAnalysis();var selected=Selected();Status.Text="Подготовка рабочего комплекта…";
                 var result=await Task.Run(()=>ProjectPlanner.ExecuteAsync(current,selected,cts.Token),cts.Token);
                 if(closed)return;
                 Review.Text=JsonSerializer.Serialize(result,Json);executed=true;
