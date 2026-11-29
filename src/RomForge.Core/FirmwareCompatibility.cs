@@ -5,7 +5,7 @@ namespace RomForge.Core;
 
 public sealed record CompatibilityWorkspace(string Partition,string Role,string Workspace,string ManifestSha256);
 public sealed record CompatibilityRecipe(int SchemaVersion,IReadOnlyList<CompatibilityWorkspace> Workspaces,
-    long MaxElfBytes,long MaxEvidenceBytes,string? KernelConfigFile,string? KernelConfigSha256,string? ExpectedKernelRelease)
+    long MaxElfBytes,long MaxEvidenceBytes,string? KernelConfigFile,string? KernelConfigSha256,string? ExpectedKernelRelease,bool ScanSymbols=false,bool ScanInit=true)
 {
     public static CompatibilityRecipe ReadFile(string path)=>RecipeJson.Read<CompatibilityRecipe>(path);
 }
@@ -14,7 +14,7 @@ public sealed record HalMatrixObservation(string Partition,string Path,string Di
 public sealed record ModuleObservation(string Partition,string Path,KernelModuleInfo Info,string Status);
 public sealed record CompatibilityReport(string Status,int Workspaces,int VintfDocuments,int ModuleFiles,
     long EvidenceBytes,IReadOnlyList<HalMatrixObservation> Hal,IReadOnlyList<ModuleObservation> Modules,
-    ElfDependencyReport? Elf,IReadOnlyList<CompatibilityFinding> Findings,bool CompatibilityVerified,bool FlashEnabled);
+    ElfDependencyReport? Elf,IReadOnlyList<CompatibilityFinding> Findings,bool CompatibilityVerified,bool FlashEnabled,InitReview? Init=null);
 
 /// <summary>Static diagnostics over explicit final partition workspaces. No policy weakening or automatic binary replacement.</summary>
 public static class FirmwareCompatibility
@@ -33,6 +33,8 @@ public static class FirmwareCompatibility
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var findings=new List<CompatibilityFinding>();var modules=new List<ModuleObservation>();var docs=new List<Document>();
         long used=0;int nodes=0;
+        var scripts=new List<InitScript>();var runtimeNodes=new Dictionary<string,ushort>(StringComparer.Ordinal);
+        var ambiguousNodes=new HashSet<string>(StringComparer.Ordinal);
         void Note(string area,string partition,string path,string status,string detail)
         {
             if(findings.Count>=50000)throw new InvalidDataException("Compatibility findings limit exceeded.");
@@ -81,6 +83,16 @@ public static class FirmwareCompatibility
         {
             token.ThrowIfCancellationRequested();
             string path=e.Path,partition=input.Spec.Partition,basename=path.Split('/').Last();
+            if(recipe.ScanInit)
+            {
+                string mount=partition.EndsWith("_a",StringComparison.Ordinal)||partition.EndsWith("_b",StringComparison.Ordinal)?partition[..^2]:partition;
+                // Exported system-as-root images can contain /system; otherwise
+                // the partition root is mounted at /system. Other partitions use their own root.
+                string runtime=mount=="system"&&(path=="/system"||path.StartsWith("/system/",StringComparison.Ordinal))
+                    ?path:"/"+mount+(path=="/"?"":path);
+                if(!ambiguousNodes.Contains(runtime)&&!runtimeNodes.TryAdd(runtime,e.Node.Mode))
+                {runtimeNodes.Remove(runtime);ambiguousNodes.Add(runtime);}
+            }
             if(e.XattrStatus!="read"||e.Xattrs==null)
                 Note("selinux",partition,path,"unknown-label","Extended attributes unavailable.");
             else
@@ -100,7 +112,14 @@ public static class FirmwareCompatibility
             if(e.Node.Type!=0x8000)continue;
             try
             {
-                if(path.Contains("/etc/vintf/",StringComparison.Ordinal)&&basename.EndsWith(".xml",StringComparison.Ordinal))
+                if(recipe.ScanInit&&basename.EndsWith(".rc",StringComparison.Ordinal)&&
+                    (path.Contains("/etc/init/",StringComparison.Ordinal)||path=="/init.rc"))
+                {
+                    if(scripts.Count>=4096)throw new InvalidDataException("Init script limit exceeded.");
+                    var document=InitRcReader.Read(new StringReader(Utf8.GetString(ReadEvidence(input,e,8*1024*1024))),token);
+                    scripts.Add(new(partition,path,document));
+                }
+                else if(path.Contains("/etc/vintf/",StringComparison.Ordinal)&&basename.EndsWith(".xml",StringComparison.Ordinal))
                 {
                     if(docs.Count>=256)throw new InvalidDataException("VINTF document limit exceeded.");
                     byte[] data=ReadEvidence(input,e,8*1024*1024);
@@ -207,13 +226,13 @@ public static class FirmwareCompatibility
         }
         else Note("kernel","base","/","config-unknown","No pinned kernel configuration supplied.");
         if(modules.Count==0)Note("kernel","device","/","modules-unknown","No raw module metadata observed.");
-        ElfDependencyReport? elf=recipe.MaxElfBytes==0?null:ElfDependencyResolver.Scan(inputs.Select(i=>i.Spec.Workspace).ToArray(),recipe.MaxElfBytes,token);
+        ElfDependencyReport? elf=recipe.MaxElfBytes==0?null:ElfDependencyResolver.Scan(inputs.Select(i=>i.Spec.Workspace).ToArray(),recipe.MaxElfBytes,token,recipe.ScanSymbols);
         if(elf==null)Note("vndk","all","/","elf-scan-disabled","No ELF scan budget supplied.");
         for(int i=0;i<inputs.Count;i++)
             if(PipelinePaths.Hash(Path.Combine(inputs[i].Spec.Workspace,"workspace.json"),token)!=SuperBuildRecipe.Digest(inputs[i].Spec.ManifestSha256))
                 throw new InvalidDataException("Manifest changed during compatibility scan.");
         return new("STATIC_COMPATIBILITY_REVIEW",inputs.Count,docs.Count,modules.Count,used,hal.AsReadOnly(),
-            modules.AsReadOnly(),elf,findings.AsReadOnly(),false,false);
+            modules.AsReadOnly(),elf,findings.AsReadOnly(),false,false,recipe.ScanInit?InitRcReader.Review(scripts,runtimeNodes,token):null);
     }
     private static bool IsVersion(string v)=>v.Length is >0 and <=32&&v.All(c=>char.IsAsciiDigit(c)||c=='.')&&char.IsAsciiDigit(v[0])&&char.IsAsciiDigit(v[^1]);
     private static string? LabelType(byte[] b)

@@ -1,23 +1,23 @@
 using System.Security.Cryptography;
 namespace RomForge.Core;
 
-public sealed record ElfScanEntry(int Workspace,string Path,ElfInfo Info);
+public sealed record ElfScanEntry(int Workspace,string Path,ElfInfo Info,ElfSymbolInventory? Symbols=null);
 public sealed record ElfScanIssue(int Workspace,string Path,string Reason);
 public sealed record ElfDependencyCandidate(int Workspace,string Path);
 public sealed record ElfDependencyFinding(int Workspace,string Consumer,string Needed,string Status,IReadOnlyList<ElfDependencyCandidate> Candidates);
 public sealed record ElfDependencyReport(int Workspaces,int ElfFiles,long ScannedBytes,bool ScanComplete,bool LinkerCompatibilityVerified,
-    IReadOnlyList<ElfScanIssue> Issues,IReadOnlyList<ElfDependencyFinding> Dependencies);
+    IReadOnlyList<ElfScanIssue> Issues,IReadOnlyList<ElfDependencyFinding> Dependencies,ElfSymbolReport? Symbols=null);
 
 /// <summary>Find candidate SONAME/basename providers of the same ELF class and machine in supplied workspaces.</summary>
 public static class ElfDependencyResolver
 {
-    public static ElfDependencyReport Scan(IReadOnlyList<string> workspaces,long maxScanBytes,CancellationToken token=default)
+    public static ElfDependencyReport Scan(IReadOnlyList<string> workspaces,long maxScanBytes,CancellationToken token=default,bool scanSymbols=false)
     {
         if(workspaces.Count is <1 or >16||maxScanBytes<0)throw new ArgumentException("Invalid scan limits.");
         var roots=workspaces.Select(Path.GetFullPath).ToArray();
         if(roots.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=roots.Length)throw new InvalidDataException("Duplicate workspaces.");
         var entries=new List<ElfScanEntry>();var issues=new List<ElfScanIssue>();long scanned=0;bool complete=true;
-        int nodes=0;long deps=0;
+        int nodes=0;long deps=0,symbolNames=0,symbolChars=0;int unsupportedSymbols=0;
         for(int i=0;i<roots.Length;i++)
         {
             var manifest=ImageWorkspace.ReadManifest(roots[i]);
@@ -55,7 +55,20 @@ public static class ElfDependencyResolver
                     input.Position=0;var info=ElfInspector.Read(input);
                     deps=checked(deps+info.Needed.Count);
                     if(entries.Count>=50000||deps>500000)throw new InvalidOperationException("ELF inventory limit exceeded.");
-                    entries.Add(new(i,e.Path,info));
+                    ElfSymbolInventory? symbols=null;
+                    if(scanSymbols)
+                    {
+                        try
+                        {
+                            symbols=ElfSymbolReader.Read(input,token);
+                            symbolNames=checked(symbolNames+symbols.Required.Count+symbols.Exported.Count);
+                            symbolChars=checked(symbolChars+symbols.Required.Sum(s=>(long)s.Length)+symbols.Exported.Sum(s=>(long)s.Length));
+                            if(symbolNames>2_000_000||symbolChars>64L*1024*1024)throw new InvalidOperationException("Symbol inventory budget exceeded.");
+                        }
+                        catch(Exception error) when(error is InvalidDataException or NotSupportedException or EndOfStreamException or System.Text.DecoderFallbackException)
+                        {unsupportedSymbols++;issues.Add(new(i,e.Path,"symbols-unavailable: "+error.Message));}
+                    }
+                    entries.Add(new(i,e.Path,info,symbols));
                 }
                 catch(Exception error) when(error is InvalidDataException or NotSupportedException or EndOfStreamException or System.Text.DecoderFallbackException)
                 {complete=false;issues.Add(new(i,e.Path,"ELF-unreadable: "+error.Message));}
@@ -85,6 +98,38 @@ public static class ElfDependencyResolver
             string status=count==0?(complete?"not-observed":"unknown"):count==1?"candidate-found":"multiple-candidates";
             findings.Add(new(e.Workspace,e.Path,needed,status,candidates?.Take(32).ToArray()??Array.Empty<ElfDependencyCandidate>()));
         }
-        return new(roots.Length,entries.Count,scanned,complete,false,issues.AsReadOnly(),findings.AsReadOnly());
+        ElfSymbolReport? report=null;
+        if(scanSymbols)
+        {
+            var providerSymbols=entries.Where(e=>e.Symbols!=null).ToDictionary(e=>(e.Workspace,e.Path),
+                e=>e.Symbols!.Exported.ToHashSet(StringComparer.Ordinal));
+            var rows=new List<ElfSymbolFinding>();long required=0,matched=0,probes=0;
+            foreach(var e in entries.Where(x=>x.Symbols!=null))
+            {
+                var providers=new HashSet<(int,string)>();
+                foreach(string needed in e.Info.Needed.Distinct(StringComparer.Ordinal))
+                    if(lookup.TryGetValue((e.Info.Bits,e.Info.Machine,needed),out var candidates))
+                        foreach(var c in candidates)
+                        {
+                            providers.Add((c.Workspace,c.Path));
+                            if(providers.Count>4096)throw new InvalidOperationException("Symbol provider limit exceeded.");
+                        }
+                foreach(string name in e.Symbols!.Required)
+                {
+                    token.ThrowIfCancellationRequested();required++;
+                    bool found=false;
+                    foreach(var p in providers)
+                    {
+                        if(++probes>50_000_000)throw new InvalidOperationException("Symbol lookup budget exceeded.");
+                        if(providerSymbols.TryGetValue(p,out var exports)&&exports.Contains(name)){found=true;break;}
+                    }
+                    if(found){matched++;continue;}
+                    if(rows.Count>=50000)throw new InvalidOperationException("Symbol findings limit exceeded.");
+                    rows.Add(new(e.Workspace,e.Path,name,"direct-provider-name-not-observed"));
+                }
+            }
+            report=new(providerSymbols.Count,unsupportedSymbols,required,matched,rows.AsReadOnly(),false);
+        }
+        return new(roots.Length,entries.Count,scanned,complete,false,issues.AsReadOnly(),findings.AsReadOnly(),report);
     }
 }

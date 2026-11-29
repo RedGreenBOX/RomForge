@@ -7,16 +7,17 @@ public sealed record OnyxPartitionDraft(string Partition,string SourcePartition,
 public sealed record OnyxAdaptationRecipe(int SchemaVersion,string ProfileFile,string ProfileSha256,string AdapterFile,
     string AdapterSha256,string BaseDirectory,string DonorDirectory,string StockDirectory,string SourceSuper,
     string SourceSuperSha256,uint Slot,long MaxSuperBytes,ulong ReserveBytes,long MaxTotalContentBytes,
-    IReadOnlyList<OnyxPartitionDraft> Partitions)
+    IReadOnlyList<OnyxPartitionDraft> Partitions,OnyxDiagnosticOptions? Diagnostics=null)
 {
     public static OnyxAdaptationRecipe ReadFile(string path)=>RecipeJson.Read<OnyxAdaptationRecipe>(path);
 }
+public sealed record OnyxDiagnosticOptions(long MaxElfBytes,long MaxEvidenceBytes,string? KernelConfigFile,string? KernelConfigSha256,string? ExpectedKernelRelease,bool ScanSymbols=false);
 public sealed record OnyxAdaptationFinding(string Partition,string Path,string Code,string Message);
 public sealed record OnyxAdaptationPartition(string Partition,string SourcePartition,string Role,string SourceSha256,
     string Format,string Workspace,string ManifestSha256,int EditedFiles,int TextChanges);
 public sealed record OnyxAdaptationResult(string Directory,string Status,string PipelineRecipe,
     IReadOnlyList<OnyxAdaptationPartition> Partitions,IReadOnlyList<OnyxAdaptationFinding> Findings,
-    IReadOnlyList<PortIssue> OutstandingIssues,bool CompatibilityVerified,bool FlashEnabled);
+    IReadOnlyList<PortIssue> OutstandingIssues,bool CompatibilityVerified,bool FlashEnabled,string? CompatibilityReport=null);
 
 /// <summary>Prepare reviewable same-format onyx workspace edits from explicitly pinned images.
 /// Does not install ROMs or assert hardware compatibility.</summary>
@@ -192,6 +193,31 @@ public static class OnyxAdaptationPlanner
             ProjectFiles.WriteNew(Path.Combine(stage,"port-pipeline.json"),finalRecipe);
             ProjectFiles.WriteNew(Path.Combine(stage,"super-budget.json"),preview.MaximumSizeBudget);
             if(!preview.MaximumSizeBudget.AggregateFits)findings.Add(new("super","/","budget-review","Maximum-size budget does not fit; review actual output sizes."));
+            string? diagnosticFile=null;
+            if(recipe.Diagnostics is { } options)
+            {
+                // Analyze patched copies, not unmodified workspaces. Keep the
+                // original pipeline recipe and its pinned inputs unchanged.
+                string diagnosticRoot=Directory.CreateDirectory(Path.Combine(stage,"diagnostic-workspaces")).FullName;
+                var diagnosticInputs=new List<CompatibilityWorkspace>();
+                foreach(var part in preview.Recipe.Partitions)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string workspace=part.Workspace,sha=part.Rebuild.ManifestSha256;
+                    if(part.Patch!=null)
+                    {
+                        var patched=WorkspacePatchExecutor.Apply(workspace,Path.Combine(diagnosticRoot,part.Partition),part.Patch,token);
+                        workspace=patched.Directory;sha=patched.ManifestSha256;
+                    }
+                    string role=results.Single(x=>x.Partition==part.Partition).Role=="donor"?"framework":"device";
+                    diagnosticInputs.Add(new(part.Partition,role,workspace,sha));
+                }
+                var diagnostic=FirmwareCompatibility.Analyze(new(1,diagnosticInputs,options.MaxElfBytes,
+                    options.MaxEvidenceBytes,options.KernelConfigFile,options.KernelConfigSha256,options.ExpectedKernelRelease,options.ScanSymbols,true),token);
+                diagnosticFile="compatibility-report.json";
+                ProjectFiles.WriteNew(Path.Combine(stage,diagnosticFile),diagnostic);
+                Directory.Delete(diagnosticRoot,true);
+            }
             Pin(recipe.ProfileFile,recipe.ProfileSha256);Pin(recipe.AdapterFile,recipe.AdapterSha256);
             foreach(var s in analysis.Sources)
             {
@@ -200,7 +226,7 @@ public static class OnyxAdaptationPlanner
                 Pin(path,system.Sha256);
             }
             var result=new OnyxAdaptationResult(output,"EXPERIMENTAL_ADAPTATION_REVIEW","port-pipeline.json",results.AsReadOnly(),
-                findings.AsReadOnly(),analysis.Issues,false,false);
+                findings.AsReadOnly(),analysis.Issues,false,false,diagnosticFile);
             ProjectFiles.WriteNew(Path.Combine(stage,"adaptation-report.json"),result);
             token.ThrowIfCancellationRequested();Directory.Move(stage,output);return result;
         }
