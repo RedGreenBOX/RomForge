@@ -16,6 +16,7 @@ The core smoke tests and standalone SuperCompare CLI are available. Windows dev 
 - [ ] 9. Declarative Oplus/AOSPA adapters and reviewable patches.
   - Initial three-source dry-run with build.prop and partition SHA-256 inventories, role-based candidates and permanent export/flash blockers. Automatic build.prop reading from supported raw system images added. Added isolated file-copy patch engine with mandatory source/result hashes; no filesystem image writes yet.
 - [ ] 10. Rebuild, AVB and dynamic partition validation, installer export.
+  - AVB header/footer and descriptor inspection, untrusted embedded digest check, single-slot logical partition capacity assessment and conservative rebuild preflight. No signing, allocation, image generation or installer authorization.
 - [ ] 11. Physical onyx testing: boot, radio, camera, fingerprint, power and recovery.
 - [ ] 12. More Xiaomi device profiles, MediaTek and legacy formats, release packaging.
 No universal boot guarantee. A checked item is not evidence of a bootable ROM.

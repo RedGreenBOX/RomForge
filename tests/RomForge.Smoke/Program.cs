@@ -58,5 +58,6 @@ await PortChecks.Run();
 VirtualImageChecks.Run();
 PatchCodecChecks.Run();
 ErofsAdvancedChecks.Run();
+AvbBudgetChecks.Run();
 Console.WriteLine("Smoke and format checks passed");
 

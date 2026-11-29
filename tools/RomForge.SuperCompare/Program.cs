@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var avbInspect = args.Length > 0 && args[0] == "avb-inspect";
+var superBudget = args.Length > 0 && args[0] == "super-budget";
 var erofsXattrs = args.Length > 0 && args[0] == "erofs-xattrs";
 var erofsClusters = args.Length > 0 && args[0] == "erofs-clusters";
 var treeCompare = args.Length > 0 && args[0] == "fs-compare";
@@ -26,7 +28,9 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = erofsXattrs || erofsClusters ? args.Length == 3 && ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+var valid = avbInspect ? args.Length == 2
+    : superBudget ? args.Length >= 4 && IsSlot(args, 2) && ulong.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : erofsXattrs || erofsClusters ? args.Length == 3 && ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : treeCompare ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : imageProps ? args.Length == 2
     : extXattrs ? args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
@@ -68,6 +72,8 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare ext-xattrs RAW.img INODE");
     Console.Error.WriteLine("       RomForge.SuperCompare erofs-xattrs RAW.img NID");
     Console.Error.WriteLine("       RomForge.SuperCompare erofs-clusters RAW.img NID");
+    Console.Error.WriteLine("       RomForge.SuperCompare avb-inspect RAW.img");
+    Console.Error.WriteLine("       RomForge.SuperCompare super-budget SUPER.img SLOT RESERVE_BYTES [PARTITION=BYTES ...]");
     return 2;
 }
 
@@ -80,6 +86,30 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (avbInspect || superBudget)
+    {
+        object report;
+        if (avbInspect)
+        {
+            using var avbImage=File.OpenRead(args[1]);
+            report=AvbInspector.Read(avbImage);
+        }
+        else
+        {
+            uint budgetSlot=uint.Parse(args[2],CultureInfo.InvariantCulture);
+            ulong reserve=ulong.Parse(args[3],CultureInfo.InvariantCulture);
+            var sizes=new Dictionary<string,ulong>(StringComparer.Ordinal);
+            foreach(string item in args.Skip(4))
+            {
+                var pieces=item.Split('=');
+                if(pieces.Length!=2||!ulong.TryParse(pieces[1],NumberStyles.None,CultureInfo.InvariantCulture,out ulong size)||!sizes.TryAdd(pieces[0],size))
+                    throw new ArgumentException("Expected distinct PARTITION=BYTES.");
+            }
+            report=await WithRawImage(args[1],(image,_)=>Task.FromResult(SuperBudgetPlanner.Analyze(SuperMetadataReader.Read(image,budgetSlot),sizes,reserve)),cancellation.Token);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (erofsXattrs || erofsClusters)
     {
         using var image = File.OpenRead(args[1]);
