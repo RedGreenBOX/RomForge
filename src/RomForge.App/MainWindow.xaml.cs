@@ -9,11 +9,21 @@ public sealed partial class MainWindow : Window
 {
     private CancellationTokenSource? running;
     private bool closed;
+    private ProjectWindow? wizard;
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1000,850));
         Closed+=(_,_)=>{closed=true;running?.Cancel();};
+    }
+    private void OpenWizard(object sender,RoutedEventArgs e)
+    {
+        if(wizard==null)
+        {
+            wizard=new ProjectWindow();
+            wizard.Closed+=(_,_)=>wizard=null;
+        }
+        wizard.Activate();
     }
     private async void PickSource(object sender,RoutedEventArgs e)=>await PickFileAsync(Source,false);
     private async void PickRecipe(object sender,RoutedEventArgs e)=>await PickFileAsync(Recipe,true);

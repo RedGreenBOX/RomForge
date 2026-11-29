@@ -3,7 +3,7 @@ The core smoke tests and standalone SuperCompare CLI are available. Windows dev 
 - [x] 1. Define test target and stable stack.
 - [x] 2. Static audit of supplied MIK distribution, capability mapping.
 - [ ] 3. Import previous prototype, implement WinUI 3 UI and validate build on Windows x64/ARM64.
-  - Initial unpackaged native WinUI 3 project, direct Core integration for ten operations, file/folder pickers, cancellation and JSON preview. Separate x64/ARM64 GUI artifact workflow; build and launch validation, full project/wizard UX and packaging remain open.
+  - Initial unpackaged native WinUI 3 project, direct Core integration for ten operations, file/folder pickers, cancellation and JSON preview. Separate x64/ARM64 GUI artifact workflow; added project JSON persistence and a three-step WinUI wizard for source selection, explicit OS partition selection, recipe generation and review-workspace staging. Full image adaptation wizard, build/launch validation and packaging remain open.
 - [ ] 4. Native format probing and fixture tests, verified tool registry, safe process runner.
 - [ ] 5. ZIP/TAR/payload/Sparse/Super extraction with resumable cache.
   - The dev CLI can inspect and compare RAW/Sparse Super images and extract selected partitions without external tools.

@@ -11,6 +11,7 @@
         </Grid.RowDefinitions>
         <StackPanel Spacing="4">
             <TextBlock Text="RomForge" Style="{StaticResource TitleTextBlockStyle}"/>
+            <Button Content="Мастер портирования / проекты" Click="OpenWizard"/>
             <TextBlock Text="Android ROM engineering · POCO F7 / onyx" Opacity="0.7"/>
             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                 Title="Экспериментальный режим" Message="Подготовка образов без автоматической прошивки."/>

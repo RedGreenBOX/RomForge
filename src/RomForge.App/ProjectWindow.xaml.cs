@@ -1,0 +1,195 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+using RomForge.Core;
+
+namespace RomForge.App;
+public sealed partial class ProjectWindow : Window
+{
+    private sealed record CandidateRow(string Partition,string Label,long Bytes);
+    private int step=1;
+    private bool closed;
+    private bool picking;
+    private bool executed;
+    private CancellationTokenSource? running;
+    private ProjectAnalysis? snapshot;
+    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
+
+    public ProjectWindow()
+    {
+        InitializeComponent();
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1080,900));
+        Closed+=(_,_)=>{closed=true;running?.Cancel();};
+        string profiles=Path.Combine(AppContext.BaseDirectory,"profiles");
+        if(File.Exists(Path.Combine(profiles,"onyx.json")))ProfilePath.Text=Path.Combine(profiles,"onyx.json");
+        if(File.Exists(Path.Combine(profiles,"onyx-oplus-adapter.json")))AdapterPath.Text=Path.Combine(profiles,"onyx-oplus-adapter.json");
+        ShowStep(1);
+    }
+
+    private PortProject Capture()
+    {
+        if(!long.TryParse(MaxGiB.Text,NumberStyles.None,CultureInfo.InvariantCulture,out long gib)||gib is <1 or >1024)
+            throw new ArgumentException("Лимит: целое число от 1 до 1024 ГиБ.");
+        return PortProject.Validate(new(1,ProjectName.Text.Trim(),ProfilePath.Text.Trim(),AdapterPath.Text.Trim(),
+            BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024)));
+    }
+    private string[] Selected()=>Candidates.SelectedItems.OfType<CandidateRow>().Select(x=>x.Partition).ToArray();
+    private ProjectAnalysis Current()
+    {
+        var current=snapshot??throw new InvalidOperationException("Сначала выполните анализ.");
+        if(Capture()!=current.Project)throw new InvalidOperationException("Параметры изменились. Повторите анализ.");
+        return current;
+    }
+    private void ShowStep(int value)
+    {
+        step=value;
+        ConfigPage.Visibility=value==1?Visibility.Visible:Visibility.Collapsed;
+        SelectPage.Visibility=value==2?Visibility.Visible:Visibility.Collapsed;
+        ReviewPage.Visibility=value==3?Visibility.Visible:Visibility.Collapsed;
+        StepProgress.Value=value;
+        StepTitle.Text=value switch{1=>"1 из 3 — Настройка проекта",2=>"2 из 3 — Выбор разделов",_=>"3 из 3 — Подготовка"};
+        NextButton.Content=value switch{1=>"Анализировать",2=>"Продолжить",_=>"Подготовить IMG"};
+        SaveRecipeButton.Visibility=value==3?Visibility.Visible:Visibility.Collapsed;
+        RefreshButtons();
+    }
+    private void RefreshButtons()
+    {
+        bool idle=running==null&&!picking;
+        BackButton.IsEnabled=idle&&step>1;
+        NextButton.IsEnabled=idle&&(!executed)&&(step!=2||snapshot!=null&&ProjectPlanner.CanPrepare(snapshot));
+        SaveRecipeButton.IsEnabled=idle&&step==3;
+        CancelButton.IsEnabled=running!=null;Busy.IsActive=running!=null;
+        ConfigPage.IsEnabled=idle;Candidates.IsEnabled=idle;RecipeFile.IsEnabled=idle;
+    }
+    private async void Browse(object sender,RoutedEventArgs e)
+    {
+        if(running!=null||picking||sender is not Button b||b.Tag is not string tag)return;
+        picking=true;RefreshButtons();
+        try
+        {
+            if(tag is "profile" or "adapter")
+            {
+                var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");InitPicker(picker);
+                var file=await picker.PickSingleFileAsync();
+                if(file!=null&&!closed)(tag=="profile"?ProfilePath:AdapterPath).Text=file.Path;
+            }
+            else
+            {
+                var picker=new FolderPicker();picker.FileTypeFilter.Add("*");InitPicker(picker);
+                var folder=await picker.PickSingleFolderAsync();
+                if(folder!=null&&!closed)(tag switch{"base"=>BasePath,"donor"=>DonorPath,_=>StockPath}).Text=folder.Path;
+            }
+        }
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{picking=false;if(!closed)RefreshButtons();}
+    }
+    private void InitPicker(object picker)=>WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+    private async void OpenProject(object sender,RoutedEventArgs e)
+    {
+        if(running!=null||picking)return;
+        picking=true;RefreshButtons();
+        try
+        {
+            var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");InitPicker(picker);
+            var file=await picker.PickSingleFileAsync();if(file==null||closed)return;
+            var p=PortProject.ReadFile(file.Path);
+            if(p.MaxBytes%(1024L*1024*1024)!=0||p.MaxBytes/(1024L*1024*1024)>1024)
+                throw new InvalidDataException("GUI принимает лимиты в целых ГиБ до 1024.");
+            ProjectName.Text=p.Name;ProfilePath.Text=p.ProfileFile;AdapterPath.Text=p.AdapterFile;
+            BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
+            OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
+            ProjectFile.Text=file.Path;snapshot=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
+        }
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{picking=false;if(!closed)RefreshButtons();}
+    }
+    private void SaveProject(object sender,RoutedEventArgs e)
+    {
+        try
+        {
+            if(!Path.IsPathFullyQualified(ProjectFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь файла проекта.");
+            Capture().SaveNew(ProjectFile.Text.Trim());Status.Text="Проект сохранён";
+        }
+        catch(Exception error){Status.Text=error.Message;}
+    }
+    private void Back(object sender,RoutedEventArgs e)
+    {
+        if(running!=null||picking)return;
+        executed=false;
+        if(step==2)snapshot=null;
+        ShowStep(Math.Max(1,step-1));Status.Text="Готово";
+    }
+    private void Cancel(object sender,RoutedEventArgs e){running?.Cancel();Status.Text="Запрошена отмена";}
+    private void SelectAllCandidates(object sender,RoutedEventArgs e)
+    {
+        if(running!=null)return;
+        Candidates.SelectAll();
+    }
+    private void ClearCandidates(object sender,RoutedEventArgs e)
+    {
+        if(running!=null)return;
+        Candidates.SelectedItems.Clear();
+    }
+    private void SelectionChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(SelectionSummary==null)return;
+        var items=Candidates.SelectedItems.OfType<CandidateRow>().ToArray();
+        SelectionSummary.Text=$"Выбрано: {items.Length}; {items.Sum(x=>(decimal)x.Bytes)/(1024*1024*1024):F2} ГиБ";
+    }
+    private void SaveRecipe(object sender,RoutedEventArgs e)
+    {
+        try
+        {
+            if(!Path.IsPathFullyQualified(RecipeFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь рецепта.");
+            ProjectPlanner.SaveRecipe(Current(),Selected(),RecipeFile.Text.Trim());Status.Text="Рецепт сохранён";
+        }
+        catch(Exception error){Status.Text=error.Message;}
+    }
+    private async void Next(object sender,RoutedEventArgs e)
+    {
+        if(running!=null||picking||executed)return;
+        if(step==2)
+        {
+            try
+            {
+                Review.Text=JsonSerializer.Serialize(ProjectPlanner.CreateRecipe(Current(),Selected()),Json);
+                ShowStep(3);Status.Text="Проверьте рецепт";
+            }
+            catch(Exception error){Status.Text=error.Message;}
+            return;
+        }
+        using var cts=new CancellationTokenSource();running=cts;RefreshButtons();
+        try
+        {
+            if(step==1)
+            {
+                var p=Capture();snapshot=null;
+                Status.Text="Анализ источников…";
+                var result=await Task.Run(()=>ProjectPlanner.AnalyzeAsync(p,cts.Token),cts.Token);
+                if(closed)return;
+                snapshot=result;
+                var rows=result.Analysis.Candidates.Where(ProjectPlanner.Eligible).Select(c=>
+                    new CandidateRow(c.Partition,$"{c.Partition}  ·  {c.Role}  ·  {c.Image!.Bytes/(1024d*1024):F1} МиБ  ·  {c.Image.Kind}",c.Image.Bytes)).ToArray();
+                Candidates.ItemsSource=rows;
+                AnalysisSummary.Text=$"Устройство: {result.Analysis.Profile.Codename}. Доступно для выбора: {rows.Length}. "+
+                    (ProjectPlanner.CanPrepare(result)?"Выберите разделы вручную.":"Необходимо устранить ошибки идентификации источников.");
+                Issues.Text=string.Join("\n",result.Analysis.Issues.Select(i=>$"{i.Code}: {i.Message}").Concat(
+                    result.Analysis.Candidates.Where(c=>!ProjectPlanner.Eligible(c)).Select(c=>$"{c.Partition} [{c.Role}/{c.Status}]: {c.Reason}")));
+                ShowStep(2);Status.Text="Анализ завершён";
+            }
+            else
+            {
+                var current=Current();var selected=Selected();Status.Text="Подготовка рабочего комплекта…";
+                var result=await Task.Run(()=>ProjectPlanner.ExecuteAsync(current,selected,cts.Token),cts.Token);
+                if(closed)return;
+                Review.Text=JsonSerializer.Serialize(result,Json);executed=true;
+                Status.Text="Рабочий комплект подготовлен. Не для прошивки.";
+            }
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{running=null;if(!closed)RefreshButtons();}
+    }
+}

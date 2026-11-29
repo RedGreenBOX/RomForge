@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "name": "POCO F7 OxygenOS",
+  "profileFile": "C:\\RomForge\\profiles\\onyx.json",
+  "adapterFile": "C:\\RomForge\\profiles\\onyx-oplus-adapter.json",
+  "baseDirectory": "C:\\ROM\\base",
+  "donorDirectory": "C:\\ROM\\donor",
+  "stockDirectory": "C:\\ROM\\stock",
+  "outputDirectory": "C:\\ROM\\review",
+  "maxBytes": 34359738368
+}
