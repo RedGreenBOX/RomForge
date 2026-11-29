@@ -11,6 +11,19 @@ external folder containing AOSP `lpdump.exe` (or `lpdumps.exe`) and `lpunpack.ex
 .\RomForge.SuperCompare-win-x64.exe stock\super.img rebuilt\super.img C:\partition-tools report.json 0
 ```
 
+## Inspect one image
+
+```powershell
+.\RomForge.SuperCompare-win-x64.exe inspect stock\super.img 0
+```
+
+`inspect` writes JSON to standard output and reads metadata directly from RAW or
+Sparse images. The slot defaults to `0`. The report lists logical partitions,
+their extents, block devices and group capacity. A group without a configured
+limit reports `freeBytes: null`. The report indicates when the backup geometry
+or backup metadata copy was used. Sparse images are expanded in the temporary
+directory, so that volume must have room for the expanded image.
+
 ## Build from source
 
 Use the comparator for the initial onyx stock round trip. Pass the original
@@ -40,3 +53,4 @@ Exit status `0` means the dumps and extracted partition bytes match for the
 selected slot, `1` means there are differences, `2` means the comparison failed,
 and `130` means it was cancelled. This check operates on local images and produces
 a report. Device boot, AVB chain and OTA installation require separate validation.
+
