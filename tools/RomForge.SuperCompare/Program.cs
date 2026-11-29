@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var bootInspect = args.Length > 0 && args[0] == "boot-inspect";
+var dtboInspect = args.Length > 0 && args[0] == "dtbo-inspect";
+var extList = args.Length > 0 && args[0] == "ext-list";
 var fsInspect = args.Length > 0 && args[0] == "fs-inspect";
 var erofsList = args.Length > 0 && args[0] == "erofs-list";
 var import = args.Length > 0 && args[0] == "import";
@@ -11,7 +14,9 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = fsInspect ? args.Length == 2
+var valid = bootInspect || dtboInspect ? args.Length == 2
+    : extList ? args.Length == 2 || args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : fsInspect ? args.Length == 2
     : erofsList ? args.Length == 2 || args.Length == 3 && ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : import ? args.Length == 4 && long.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : payload ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
@@ -28,6 +33,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare payload-extract payload.bin PARTITION OUTPUT.img MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare fs-inspect RAW.img");
     Console.Error.WriteLine("       RomForge.SuperCompare erofs-list RAW.img [NID]");
+    Console.Error.WriteLine("       RomForge.SuperCompare boot-inspect BOOT.img");
+    Console.Error.WriteLine("       RomForge.SuperCompare dtbo-inspect DTBO.img");
+    Console.Error.WriteLine("       RomForge.SuperCompare ext-list RAW.img [INODE]");
     return 2;
 }
 
@@ -40,6 +48,16 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (bootInspect || dtboInspect || extList)
+    {
+        await using var image = File.OpenRead(args[1]);
+        object report;
+        if (bootInspect) report = BootImageReader.Read(image);
+        else if (dtboInspect) report = DtboReader.Read(image);
+        else report = new Ext4Reader(image).ListDirectory(args.Length == 3 ? uint.Parse(args[2], CultureInfo.InvariantCulture) : 2, cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return 0;
+    }
     if (fsInspect || erofsList)
     {
         await using var image = File.OpenRead(args[1]);

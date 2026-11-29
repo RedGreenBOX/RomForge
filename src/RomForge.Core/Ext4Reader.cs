@@ -1,0 +1,136 @@
+using System.Text;
+using static RomForge.Core.FileSystemInspector;
+namespace RomForge.Core;
+
+public sealed record Ext4Inode(uint Number,ushort Mode,uint Uid,uint Gid,ulong Size,uint Flags,ushort Links);
+public sealed record Ext4DirectoryEntry(string Name,uint InodeNumber,byte Type,Ext4Inode Inode);
+
+/// <summary>Restricted read-only EXT4 reader; legacy direct blocks and depth-zero extents only.</summary>
+public sealed class Ext4Reader
+{
+    private readonly Stream image;
+    private readonly FileSystemInfo info;
+    private readonly uint perGroup, inodeSize, descSize;
+    private readonly ulong descriptorStart;
+    private readonly bool wide,hasType;
+    public Ext4Reader(Stream image)
+    {
+        this.image=image;info=FileSystemInspector.Read(image);
+        if(info.Format!="EXT")throw new InvalidDataException("Expected EXT.");
+        // FILETYPE, EXTENTS, 64BIT, FLEX_BG, CSUM_SEED. Reject recovery, META_BG, encryption, inline data etc.
+        if((info.IncompatibleFeatures&~0x22c2u)!=0||(info.ReadOnlyFeatures.GetValueOrDefault()&0x200)!=0)
+            throw new NotSupportedException("Unsupported EXT features or pending journal recovery.");
+        if(info.BlockSize>32768)throw new NotSupportedException("64 KiB EXT blocks are not implemented.");
+        Span<byte> sb=stackalloc byte[1024];ReadAt(image,1024,sb,info.FileSystemBytes);
+        perGroup=U32(sb,40);inodeSize=U32(sb,76)==0?128u:U16(sb,88);
+        wide=(info.IncompatibleFeatures&0x80)!=0;hasType=(info.IncompatibleFeatures&2)!=0;
+        descSize=wide?U16(sb,254):32u;
+        if(descSize<(wide?64:32)||descSize>info.BlockSize||descSize%8!=0)throw new InvalidDataException("Invalid group descriptor size.");
+        uint first=U32(sb,20);
+        if(first!=(info.BlockSize==1024?1u:0u))throw new InvalidDataException("Invalid first data block.");
+        descriptorStart=(ulong)(first+1)*info.BlockSize;
+    }
+    private byte[] RawInode(uint number)
+    {
+        if(number==0||number>info.InodeCount)throw new InvalidDataException("Invalid inode number.");
+        uint group=(number-1)/perGroup,index=(number-1)%perGroup;
+        byte[] desc=new byte[descSize];ReadAt(image,checked(descriptorStart+(ulong)group*descSize),desc,info.FileSystemBytes);
+        ulong table=U32(desc,8);if(wide)table|=(ulong)U32(desc,40)<<32;
+        if(table==0||table>=info.BlockCount)throw new InvalidDataException("Invalid inode table.");
+        byte[] data=new byte[inodeSize];ReadAt(image,checked(table*info.BlockSize+(ulong)index*inodeSize),data,info.FileSystemBytes);
+        return data;
+    }
+    private static Ext4Inode Parse(uint n,byte[] b)
+    {
+        ushort mode=U16(b,0);ulong size=U32(b,4);
+        if((mode&0xf000) is 0x8000 or 0x4000 or 0xa000)size|=(ulong)U32(b,108)<<32;
+        return new(n,mode,(uint)U16(b,2)|((uint)U16(b,120)<<16),(uint)U16(b,24)|((uint)U16(b,122)<<16),size,U32(b,32),U16(b,26));
+    }
+    public Ext4Inode ReadInode(uint n)=>Parse(n,RawInode(n));
+    private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b)
+    {
+        if((inode.Flags&0x10000804)!=0)throw new NotSupportedException("Compressed, encrypted or inline EXT data.");
+        ulong blocks=(inode.Size+info.BlockSize-1)/info.BlockSize;
+        var map=new List<(ulong Logical,ulong Count,ulong Physical,bool Zero)>();
+        void Add(ulong logical,ulong count,ulong physical,bool zero)
+        {
+            if(count==0||logical>=blocks||count>blocks-logical||(!zero&&(physical==0||physical>=info.BlockCount||count>info.BlockCount-physical)))
+                throw new InvalidDataException("Invalid EXT block mapping.");
+            if(map.Count>0&&logical<map[^1].Logical+map[^1].Count)throw new InvalidDataException("Overlapping EXT mapping.");
+            map.Add((logical,count,physical,zero));
+        }
+        if(blocks==0)return map;
+        if((inode.Flags&0x80000)!=0)
+        {
+            if(U16(b,40)!=0xf30a||U16(b,42)>4||U16(b,44)>4||U16(b,42)>U16(b,44))
+                throw new InvalidDataException("Invalid EXT extent header.");
+            if(U16(b,46)!=0)throw new NotSupportedException("EXT extent index trees not implemented.");
+            for(int i=0;i<U16(b,42);i++)
+            {
+                int pos=52+12*i;ulong logical=U32(b,pos);ushort len=U16(b,pos+4);
+                bool uninit=len>32768;ulong count=uninit?(ulong)len-32768:len;
+                ulong phys=U32(b,pos+8)|((ulong)U16(b,pos+6)<<32);
+                // Allocated unwritten extents may extend past EOF; clamp only to logical file size.
+                if(logical>=blocks){if(uninit)continue;throw new InvalidDataException("Extent after EOF.");}
+                if(!uninit&&count>blocks-logical)throw new InvalidDataException("Extent past EOF.");
+                Add(logical,Math.Min(count,blocks-logical),phys,uninit);
+            }
+        }
+        else
+        {
+            if(blocks>12)throw new NotSupportedException("Indirect EXT blocks not implemented.");
+            for(uint i=0;i<blocks;i++){uint phys=U32(b,40+(int)i*4);Add(i,1,phys,phys==0);}
+        }
+        return map;
+    }
+    private void Copy(Ext4Inode inode,byte[] raw,Stream output,long maxBytes,CancellationToken token)
+    {
+        if(maxBytes<0||inode.Size>(ulong)maxBytes)throw new InvalidDataException("EXT output limit exceeded.");
+        var map=Map(inode,raw);byte[] buf=new byte[info.BlockSize];ulong position=0;int index=0;
+        while(position<inode.Size)
+        {
+            token.ThrowIfCancellationRequested();ulong block=position/info.BlockSize;
+            while(index<map.Count&&block>=map[index].Logical+map[index].Count)index++;
+            int n=(int)Math.Min((ulong)buf.Length,inode.Size-position);
+            if(index<map.Count&&block>=map[index].Logical&&!map[index].Zero)
+                ReadAt(image,(map[index].Physical+block-map[index].Logical)*info.BlockSize,buf.AsSpan(0,n),info.FileSystemBytes);
+            else buf.AsSpan(0,n).Clear();
+            output.Write(buf,0,n);position+=(uint)n;
+        }
+    }
+    public void CopyRegularFile(uint number,Stream output,long maxBytes,CancellationToken token=default)
+    {
+        byte[] raw=RawInode(number);var inode=Parse(number,raw);
+        if((inode.Mode&0xf000)!=0x8000||!output.CanWrite||ReferenceEquals(image,output))
+            throw new ArgumentException("Regular inode and separate writable output required.");
+        Copy(inode,raw,output,maxBytes,token);
+    }
+    public IReadOnlyList<Ext4DirectoryEntry> ListDirectory(uint number=2,CancellationToken token=default)
+    {
+        byte[] raw=RawInode(number);var inode=Parse(number,raw);
+        if((inode.Mode&0xf000)!=0x4000)throw new InvalidDataException("Not an EXT directory.");
+        if((inode.Flags&0x1000)!=0)throw new NotSupportedException("HTree directories not implemented.");
+        if(inode.Size==0||inode.Size%info.BlockSize!=0)throw new InvalidDataException("Invalid directory size.");
+        using var data=new MemoryStream();Copy(inode,raw,data,64*1024*1024,token);
+        byte[] bytes=data.ToArray();var results=new List<Ext4DirectoryEntry>();var names=new HashSet<string>(StringComparer.Ordinal);
+        for(int pos=0;pos<bytes.Length;)
+        {
+            token.ThrowIfCancellationRequested();
+            if(bytes.Length-pos<8)throw new InvalidDataException("Truncated EXT directory.");
+            uint child=U32(bytes,pos);int rec=U16(bytes,pos+4),len=hasType?bytes[pos+6]:U16(bytes,pos+6);
+            if(rec<8||rec%4!=0||rec>info.BlockSize-(uint)pos%info.BlockSize||rec>bytes.Length-pos||len>255||len>rec-8)
+                throw new InvalidDataException("Invalid EXT directory entry.");
+            if(child!=0)
+            {
+                var nameBytes=bytes.AsSpan(pos+8,len);
+                if(len==0||nameBytes.Contains((byte)0)||nameBytes.Contains((byte)'/'))throw new InvalidDataException("Invalid EXT name.");
+                string name=new UTF8Encoding(false,true).GetString(nameBytes);
+                if(!names.Add(name))throw new InvalidDataException("Duplicate EXT name.");
+                if(name is not ("." or ".."))
+                {if(results.Count>=100000)throw new InvalidDataException("Directory limit exceeded.");results.Add(new(name,child,hasType?bytes[pos+7]:(byte)0,ReadInode(child)));}
+            }
+            pos+=rec;
+        }
+        return results.AsReadOnly();
+    }
+}
