@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace RomForge.Core;
 
 public sealed record PartitionRebuildRecipe(int SchemaVersion,string Partition,string ManifestSha256,
-    string Format,string MountPoint,long MaxContentBytes,long MaxImageBytes,string Compression,ToolSpec? Mkfs,ToolSpec? Populate,string Backend="external",long TimestampSeconds=0)
+    string Format,string MountPoint,long MaxContentBytes,long MaxImageBytes,string Compression,ToolSpec? Mkfs,ToolSpec? Populate,string Backend="external",long TimestampSeconds=0,bool MetadataChecksums=false)
 {
     public static PartitionRebuildRecipe ReadFile(string file)=>RecipeJson.Read<PartitionRebuildRecipe>(file);
 }
@@ -22,7 +22,7 @@ public static class PartitionRebuilder
         if(recipe.Backend is not ("external" or "native-erofs" or "native-ext4")||
             (recipe.Backend=="native-erofs"&&(recipe.Format!="erofs"||recipe.Mkfs!=null||recipe.Populate!=null))||
             (recipe.Backend=="native-ext4"&&(recipe.Format!="ext4"||recipe.Compression!="none"||recipe.Mkfs!=null||recipe.Populate!=null))||
-            (recipe.Backend=="external"&&recipe.Mkfs==null))
+            (recipe.Backend=="external"&&recipe.Mkfs==null)||(recipe.MetadataChecksums&&recipe.Backend!="native-ext4"))
             throw new InvalidDataException("Invalid rebuild backend selection.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
         string manifestPath=Path.Combine(workspace,"workspace.json");
@@ -45,7 +45,7 @@ public static class PartitionRebuilder
             else if(recipe.Backend=="native-ext4")
             {
                 var native=NativeExt4Writer.Build(workspace,imagePath,new(1,digest,recipe.MaxImageBytes,
-                    recipe.MaxContentBytes,recipe.TimestampSeconds),token);
+                    recipe.MaxContentBytes,recipe.TimestampSeconds,recipe.MetadataChecksums),token);
                 builtBytes=native.Bytes;builtSha=native.Sha256;
             }
             else

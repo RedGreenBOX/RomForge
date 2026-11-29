@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 namespace RomForge.Core;
 
-public sealed record NativeExt4Recipe(int SchemaVersion,string ManifestSha256,long ImageBytes,long MaxContentBytes,long TimestampSeconds)
+public sealed record NativeExt4Recipe(int SchemaVersion,string ManifestSha256,long ImageBytes,long MaxContentBytes,long TimestampSeconds,bool MetadataChecksums=false)
 {
     public static NativeExt4Recipe ReadFile(string file)=>RecipeJson.Read<NativeExt4Recipe>(file);
 }
@@ -54,6 +54,7 @@ public static class NativeExt4Writer
             throw new NotSupportedException("Complete bounded EXT workspace required.");
         var layout=Ext4LayoutPlanner.PlanWorkspace(workspace,recipe.ImageBytes,token);
         if(!layout.LowerBoundFits)throw new InvalidDataException("Insufficient data capacity.");
+        if(layout.Groups.Count>4096)throw new NotSupportedException("Native group count limit exceeded.");
         var groups=layout.Groups.Select(p=>new Group{Plan=p}).ToArray();
         // Limit in-memory bitmap and per-inode state independently from image size.
         if(groups.Length>4096)throw new NotSupportedException("Native group count limit exceeded.");
@@ -117,6 +118,9 @@ public static class NativeExt4Writer
             if(!byPath.TryGetValue(parent,out var q)||q.Children==null)throw new InvalidDataException("Missing directory parent.");
             q.Children.Add(new(Utf8.GetBytes(path[(slash+1)..]),p));
         }
+        byte[] uuid=Convert.FromHexString(manifestHash)[..16];
+        uint seed=Ext4Checksums.Update(uint.MaxValue,uuid);
+        int directoryCapacity=recipe.MetadataChecksums?Block-12:Block;
         uint ipg=layout.InodesPerGroup;ulong totalBlocks=(ulong)recipe.ImageBytes/Block;
         foreach(var g in groups)
         {
@@ -156,7 +160,7 @@ public static class NativeExt4Writer
                 p.Links=checked(2u+(uint)p.Children.Count(x=>x.Node.Children!=null));
                 p.Children.Sort((a,b)=>a.Name.AsSpan().SequenceCompareTo(b.Name));
                 p.Children.Insert(0,new(".."u8.ToArray(),parent));p.Children.Insert(0,new("."u8.ToArray(),p));
-                p.Size=checked((ulong)DirectoryBlocks(p.Children)*Block);
+                p.Size=checked((ulong)DirectoryBlocks(p.Children,directoryCapacity)*Block);
                 if(p.Size>64*1024*1024)throw new InvalidDataException("Directory too large.");
             }
             else p.Links=(uint)p.Aliases.Count;
@@ -184,6 +188,14 @@ public static class NativeExt4Writer
                     W32(desc,d,(uint)g.Plan.BlockBitmap);W32(desc,d+4,(uint)g.Plan.InodeBitmap);W32(desc,d+8,(uint)g.Plan.InodeTable);
                     W16(desc,d+12,checked((ushort)(g.Plan.DataCapacity-g.UsedData)));
                     W16(desc,d+14,checked((ushort)(ipg-g.UsedInodes)));W16(desc,d+16,checked((ushort)g.Directories));
+                    if(recipe.MetadataChecksums)
+                    {
+                        W16(desc,d+18,4); // inode table initialized
+                        W16(desc,d+24,(ushort)Ext4Checksums.Bitmap(seed,g.Blocks,32768));
+                        W16(desc,d+26,(ushort)Ext4Checksums.Bitmap(seed,g.Inodes,(int)ipg));
+                        W16(desc,d+28,checked((ushort)(ipg-g.UsedInodes)));
+                        Ext4Checksums.SetGroup(seed,(uint)i,desc.AsSpan(d,32));
+                    }
                 }
                 uint stamp=(uint)recipe.TimestampSeconds;
                 foreach(var g in groups)
@@ -195,10 +207,11 @@ public static class NativeExt4Writer
                     W32(sb,48,stamp);W16(sb,54,ushort.MaxValue);W16(sb,56,0xef53);W16(sb,58,1);W16(sb,60,1);
                     W32(sb,64,stamp);W32(sb,76,1);W32(sb,84,11);W16(sb,88,InodeBytes);
                     W16(sb,90,checked((ushort)g.Plan.Group));W32(sb,92,8); // EXT_ATTR
-                    W32(sb,96,0x42);W32(sb,100,2); // FILETYPE | EXTENTS; LARGE_FILE
-                    Convert.FromHexString(manifestHash).AsSpan(0,16).CopyTo(sb.AsSpan(104));
+                    W32(sb,96,0x42);W32(sb,100,recipe.MetadataChecksums?0x402u:2u); // FILETYPE | EXTENTS; LARGE_FILE
+                    uuid.CopyTo(sb,104);
                     "RomForge"u8.CopyTo(sb.AsSpan(120));W16(sb,348,32);W16(sb,350,32);
                     W32(sb,264,stamp);
+                    if(recipe.MetadataChecksums)Ext4Checksums.SetSuperblock(sb);
                     f.Position=checked((long)g.Plan.FirstBlock*Block+(g.Plan.Group==0?1024:0));f.Write(sb);
                     f.Position=checked((long)(g.Plan.FirstBlock+1)*Block);f.Write(desc);
                     f.Position=(long)g.Plan.BlockBitmap*Block;f.Write(g.Blocks);
@@ -226,17 +239,25 @@ public static class NativeExt4Writer
                         p.ExtentRoot!.CopyTo(inode,40);
                     }
                     if(p.InlineAttrs!=null)p.InlineAttrs.CopyTo(inode,160);
+                    uint inodeSeed=Ext4Checksums.InodeSeed(seed,p.Number,0);
+                    if(recipe.MetadataChecksums)Ext4Checksums.SetInode(seed,p.Number,inode);
                     foreach(var block in p.ExtentBlocks)
                     {
                         token.ThrowIfCancellationRequested();
+                        if(recipe.MetadataChecksums)Ext4Checksums.SetExtent(inodeSeed,block.Bytes);
                         f.Position=(long)block.Physical*Block;f.Write(block.Bytes);
                     }
                     var g=groups[(p.Number-1)/ipg];
                     f.Position=checked((long)g.Plan.InodeTable*Block+(long)((p.Number-1)%ipg)*InodeBytes);f.Write(inode);
-                    if(p.AttrBlock!=0){f.Position=(long)p.AttrBlock*Block;f.Write(p.Attrs);}
+                    if(p.AttrBlock!=0)
+                    {
+                        byte[] attrs=p.Attrs.ToArray();
+                        if(recipe.MetadataChecksums)Ext4Checksums.SetXattr(seed,p.AttrBlock,attrs);
+                        f.Position=(long)p.AttrBlock*Block;f.Write(attrs);
+                    }
                     if(p.Children!=null)
                     {
-                        using var data=new MemoryStream();WriteDirectory(data,p.Children,token);data.Position=0;
+                        using var data=new MemoryStream();WriteDirectory(data,p.Children,directoryCapacity,recipe.MetadataChecksums,inodeSeed,token);data.Position=0;
                         WriteData(f,data,p.Runs,p.Size,null,token);
                     }
                     else if(p.Link!=null&&!p.FastLink)
@@ -363,26 +384,28 @@ public static class NativeExt4Writer
             throw new InvalidDataException("Invalid path component.");
     }
     private static int DirSize(DirItem e)=>(8+e.Name.Length+3)&~3;
-    private static int DirectoryBlocks(List<DirItem> items)
+    private static int DirectoryBlocks(List<DirItem> items,int capacity)
     {
         int blocks=1,used=0;
-        foreach(var e in items){int n=DirSize(e);if(used+n>Block){blocks++;used=0;}used+=n;}
+        foreach(var e in items){int n=DirSize(e);if(used+n>capacity){blocks++;used=0;}used+=n;}
         return blocks;
     }
-    private static void WriteDirectory(Stream data,List<DirItem> items,CancellationToken token)
+    private static void WriteDirectory(Stream data,List<DirItem> items,int capacity,bool checksums,uint inodeSeed,CancellationToken token)
     {
         int i=0;
         while(i<items.Count)
         {
             token.ThrowIfCancellationRequested();byte[] block=new byte[Block];int pos=0,last=0;
-            while(i<items.Count&&pos+DirSize(items[i])<=Block)
+            while(i<items.Count&&pos+DirSize(items[i])<=capacity)
             {
                 var e=items[i++];int len=DirSize(e);last=pos;
                 W32(block,pos,e.Node.Number);W16(block,pos+4,(ushort)len);block[pos+6]=(byte)e.Name.Length;
                 block[pos+7]=e.Node.Entry.Node.Type switch{0x4000=>(byte)2,0xa000=>(byte)7,_=>(byte)1};
                 e.Name.CopyTo(block,pos+8);pos+=len;
             }
-            W16(block,last+4,(ushort)(Block-last));data.Write(block);
+            W16(block,last+4,(ushort)(capacity-last));
+            if(checksums)Ext4Checksums.SetDirectory(inodeSeed,block);
+            data.Write(block);
         }
     }
     private static byte[] EncodeAttrs(IReadOnlyList<WorkspaceXattr> attrs)

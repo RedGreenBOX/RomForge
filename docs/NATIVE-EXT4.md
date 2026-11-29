@@ -4,3 +4,6 @@ PartitionRebuildRecipe backend native-ext4 requires format ext4, compression non
 References: https://docs.kernel.org/filesystems/ext4/ ; https://docs.kernel.org/filesystems/ext4/inodes.html ; https://docs.kernel.org/filesystems/ext4/group_descr.html .
 
 Extent and xattr allocation now accounts for additional tree metadata blocks before computing bitmap/free counts. Read-side CRC32C verification added for primary superblock, referenced group descriptors and Linux inode records when metadata_csum is set, including explicit checksum seed and truncated inode checksum handling. No writer metadata_csum feature enabled yet; bitmaps, extent block tails, directory checksums, xattr block checksums and backup checksums remain unverified. No manual compilation or fsck was run.
+
+
+Optional metadataChecksums=true enables CRC32C in the native writer for the supported journal-free linear-directory subset. See EXT4-METADATA-CSUM.md; the default is false pending independent verification.

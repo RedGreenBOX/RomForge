@@ -15,7 +15,8 @@ public sealed class Ext4Reader
     private readonly uint perGroup, inodeSize, descSize;
     private readonly ulong descriptorStart;
     private readonly bool wide,hasType,metadataCsum;
-    private readonly uint checksumSeed;
+    private readonly uint checksumSeed,blocksPerGroup;
+    private readonly HashSet<uint> verifiedBitmapGroups=new();
     public Ext4Reader(Stream image)
     {
         this.image=image;info=FileSystemInspector.Read(image);
@@ -32,6 +33,7 @@ public sealed class Ext4Reader
             checksumSeed=(info.IncompatibleFeatures&0x2000)!=0?U32(sb,0x270):Ext4Checksums.Update(uint.MaxValue,sb.Slice(104,16));
             if(U32(sb,72)!=0)throw new NotSupportedException("Metadata checksums require Linux inode layout.");
         }
+        blocksPerGroup=U32(sb,32);
         perGroup=U32(sb,40);inodeSize=U32(sb,76)==0?128u:U16(sb,88);
         wide=(info.IncompatibleFeatures&0x80)!=0;hasType=(info.IncompatibleFeatures&2)!=0;
         descSize=wide?U16(sb,254):32u;
@@ -45,7 +47,25 @@ public sealed class Ext4Reader
         if(number==0||number>info.InodeCount)throw new InvalidDataException("Invalid inode number.");
         uint group=(number-1)/perGroup,index=(number-1)%perGroup;
         byte[] desc=new byte[descSize];ReadAt(image,checked(descriptorStart+(ulong)group*descSize),desc,info.FileSystemBytes);
-        if(metadataCsum)Ext4Checksums.VerifyGroup(checksumSeed,group,desc);
+        if(metadataCsum)
+        {
+            Ext4Checksums.VerifyGroup(checksumSeed,group,desc);
+            if(!verifiedBitmapGroups.Contains(group))
+            {
+                ushort flags=U16(desc,18);
+                void CheckBitmap(bool inode)
+                {
+                    if((flags&(inode?1:2))!=0)return; // uninitialized bitmap has no usable checksum
+                    ulong block=U32(desc,inode?4:0);
+                    if(wide)block|=(ulong)U32(desc,inode?36:32)<<32;
+                    if(block==0||block>=info.BlockCount)throw new InvalidDataException("Invalid bitmap block.");
+                    byte[] bitmap=new byte[info.BlockSize];
+                    ReadAt(image,block*info.BlockSize,bitmap,info.FileSystemBytes);
+                    Ext4Checksums.VerifyBitmap(checksumSeed,bitmap,checked((int)(inode?perGroup:blocksPerGroup)),desc,inode);
+                }
+                CheckBitmap(false);CheckBitmap(true);verifiedBitmapGroups.Add(group);
+            }
+        }
         ulong table=U32(desc,8);if(wide)table|=(ulong)U32(desc,40)<<32;
         if(table==0||table>=info.BlockCount)throw new InvalidDataException("Invalid inode table.");
         byte[] data=new byte[inodeSize];ReadAt(image,checked(table*info.BlockSize+(ulong)index*inodeSize),data,info.FileSystemBytes);
@@ -99,6 +119,7 @@ public sealed class Ext4Reader
                             throw new InvalidDataException("Invalid or cyclic EXT extent index.");
                         var child=new byte[info.BlockSize];
                         ReadAt(image,physical*info.BlockSize,child,info.FileSystemBytes);
+                        if(metadataCsum)Ext4Checksums.VerifyExtent(Ext4Checksums.InodeSeed(checksumSeed,inode.Number,U32(b,100)),child);
                         Walk(child,depth-1,logical,next);
                     }
                     else
@@ -231,6 +252,7 @@ public sealed class Ext4Reader
         ReadAt(image,checked(block*info.BlockSize),raw,info.FileSystemBytes);
         if(U32(raw,0)!=0xea020000||U32(raw,4)==0||U32(raw,8)!=1)
             throw new InvalidDataException("Invalid external xattr header.");
+        if(metadataCsum)Ext4Checksums.VerifyXattr(checksumSeed,block,raw);
         var all=inline.Inline.Concat(ParseXattrs(raw,32,0)).ToArray();
         if(all.Select(x=>(x.NamespaceIndex,x.NameHex)).Distinct().Count()!=all.Length)
             throw new InvalidDataException("Duplicate inline/external xattr.");
@@ -277,6 +299,18 @@ public sealed class Ext4Reader
         using var data=new MemoryStream();Copy(inode,raw,data,64*1024*1024,token);
         byte[] bytes=data.ToArray();var results=new List<Ext4DirectoryEntry>();var names=new HashSet<string>(StringComparer.Ordinal);
         if(indexed)ValidateDxRoot(bytes,number);
+        if(metadataCsum)
+        {
+            uint seed=Ext4Checksums.InodeSeed(checksumSeed,number,U32(raw,100));
+            int blockSize=(int)info.BlockSize;
+            for(int offset=0;offset<bytes.Length;offset+=blockSize)
+            {
+                token.ThrowIfCancellationRequested();
+                // HTree root/interior checksums use a distinct algorithm; not claimed here.
+                if(indexed&&(offset==0||(U32(bytes,offset)==0&&U16(bytes,offset+4)==blockSize&&bytes[offset+6]==0)))continue;
+                Ext4Checksums.VerifyDirectory(seed,bytes.AsSpan(offset,blockSize));
+            }
+        }
         for(int pos=0;pos<bytes.Length;)
         {
             token.ThrowIfCancellationRequested();
