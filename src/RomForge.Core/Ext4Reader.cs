@@ -5,7 +5,7 @@ namespace RomForge.Core;
 public sealed record Ext4Inode(uint Number,ushort Mode,uint Uid,uint Gid,ulong Size,uint Flags,ushort Links);
 public sealed record Ext4DirectoryEntry(string Name,uint InodeNumber,byte Type,Ext4Inode Inode);
 
-/// <summary>Restricted read-only EXT4 reader; legacy direct blocks and depth-zero extents only.</summary>
+/// <summary>Restricted read-only EXT4 reader; legacy direct blocks and bounded extent trees.</summary>
 public sealed class Ext4Reader
 {
     private readonly Stream image;
@@ -50,7 +50,7 @@ public sealed class Ext4Reader
     private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b)
     {
         if((inode.Flags&0x10000804)!=0)throw new NotSupportedException("Compressed, encrypted or inline EXT data.");
-        ulong blocks=(inode.Size+info.BlockSize-1)/info.BlockSize;
+        ulong blocks=inode.Size/info.BlockSize+(inode.Size%info.BlockSize==0?0ul:1ul);
         var map=new List<(ulong Logical,ulong Count,ulong Physical,bool Zero)>();
         void Add(ulong logical,ulong count,ulong physical,bool zero)
         {
@@ -62,19 +62,48 @@ public sealed class Ext4Reader
         if(blocks==0)return map;
         if((inode.Flags&0x80000)!=0)
         {
-            if(U16(b,40)!=0xf30a||U16(b,42)>4||U16(b,44)>4||U16(b,42)>U16(b,44))
-                throw new InvalidDataException("Invalid EXT extent header.");
-            if(U16(b,46)!=0)throw new NotSupportedException("EXT extent index trees not implemented.");
-            for(int i=0;i<U16(b,42);i++)
+            var visited=new HashSet<ulong>();
+            void Walk(ReadOnlySpan<byte> node,int depth,ulong lower,ulong upper)
             {
-                int pos=52+12*i;ulong logical=U32(b,pos);ushort len=U16(b,pos+4);
-                bool uninit=len>32768;ulong count=uninit?(ulong)len-32768:len;
-                ulong phys=U32(b,pos+8)|((ulong)U16(b,pos+6)<<32);
-                // Allocated unwritten extents may extend past EOF; clamp only to logical file size.
-                if(logical>=blocks){if(uninit)continue;throw new InvalidDataException("Extent after EOF.");}
-                if(!uninit&&count>blocks-logical)throw new InvalidDataException("Extent past EOF.");
-                Add(logical,Math.Min(count,blocks-logical),phys,uninit);
+                if(depth<0||depth>5||U16(node,0)!=0xf30a||U16(node,6)!=depth)
+                    throw new InvalidDataException("Invalid EXT extent tree header.");
+                int count=U16(node,2),max=U16(node,4);
+                int capacity=(node.Length-12)/12;
+                if(max>capacity||count>max||(depth>0&&count==0))
+                    throw new InvalidDataException("Invalid EXT extent tree capacity.");
+                ulong previous=0;
+                for(int i=0;i<count;i++)
+                {
+                    int pos=12+12*i;ulong logical=U32(node,pos);
+                    if(logical<lower||logical>=upper||(i>0&&logical<=previous))
+                        throw new InvalidDataException("Unordered EXT extent tree.");
+                    previous=logical;
+                    ulong next=i+1<count?U32(node,pos+12):upper;
+                    if(next<=logical||next>upper)throw new InvalidDataException("Invalid EXT index range.");
+                    if(depth>0)
+                    {
+                        ulong physical=U32(node,pos+4)|((ulong)U16(node,pos+8)<<32);
+                        if(physical==0||physical>=info.BlockCount||visited.Count>=65536||!visited.Add(physical))
+                            throw new InvalidDataException("Invalid or cyclic EXT extent index.");
+                        var child=new byte[info.BlockSize];
+                        ReadAt(image,physical*info.BlockSize,child,info.FileSystemBytes);
+                        Walk(child,depth-1,logical,next);
+                    }
+                    else
+                    {
+                        ushort len=U16(node,pos+4);bool uninit=len>32768;
+                        ulong length=uninit?(ulong)len-32768:len;
+                        ulong phys=U32(node,pos+8)|((ulong)U16(node,pos+6)<<32);
+                        if(length==0||length>next-logical||phys==0||phys>=info.BlockCount||length>info.BlockCount-phys)
+                            throw new InvalidDataException("Invalid EXT leaf extent.");
+                        if(logical>=blocks){if(uninit)continue;throw new InvalidDataException("Extent after EOF.");}
+                        if(!uninit&&length>blocks-logical)throw new InvalidDataException("Extent past EOF.");
+                        if(map.Count>=1_000_000)throw new InvalidDataException("EXT extent limit exceeded.");
+                        Add(logical,Math.Min(length,blocks-logical),phys,uninit);
+                    }
+                }
             }
+            Walk(b.AsSpan(40,60),U16(b,46),0,1ul<<32);
         }
         else
         {

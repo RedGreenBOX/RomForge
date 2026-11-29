@@ -38,8 +38,12 @@ internal static class BootExtChecks
         using var data=new MemoryStream();fs.CopyRegularFile(3,data,3);Assert(data.ToArray().SequenceEqual("xyz"u8.ToArray()));
         Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),2));
         Reject<InvalidDataException>(()=>fs.ReadInode(17));
-        U16(ext,child+46,1);Reject<NotSupportedException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
+        // Replace the inline extent with a depth-one index to block 8.
+        Array.Clear(ext,child+52,48);U16(ext,child+46,1);U32(ext,child+56,8);
+        U16(ext,8192,0xf30a);U16(ext,8194,1);U16(ext,8196,84);U16(ext,8208,1);U32(ext,8212,7);
+        using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
+        U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("14 boot, DTBO and EXT checks passed");
+        Console.WriteLine("15 boot, DTBO and EXT checks passed");
     }
 }

@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var vintfInspect = args.Length > 0 && args[0] == "vintf-inspect";
+var elfInspect = args.Length > 0 && args[0] == "elf-inspect";
+var contextsInspect = args.Length > 0 && args[0] == "contexts-inspect";
 var fstabInspect = args.Length > 0 && args[0] == "fstab-inspect";
 var bootInspect = args.Length > 0 && args[0] == "boot-inspect";
 var dtboInspect = args.Length > 0 && args[0] == "dtbo-inspect";
@@ -15,7 +18,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = fstabInspect ? args.Length == 2
+var valid = vintfInspect || elfInspect || contextsInspect ? args.Length == 2
+    : fstabInspect ? args.Length == 2
     : bootInspect || dtboInspect ? args.Length == 2
     : extList ? args.Length == 2 || args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : fsInspect ? args.Length == 2
@@ -39,6 +43,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare dtbo-inspect DTBO.img");
     Console.Error.WriteLine("       RomForge.SuperCompare ext-list RAW.img [INODE]");
     Console.Error.WriteLine("       RomForge.SuperCompare fstab-inspect FSTAB");
+    Console.Error.WriteLine("       RomForge.SuperCompare vintf-inspect MANIFEST.xml");
+    Console.Error.WriteLine("       RomForge.SuperCompare elf-inspect LIBRARY.so");
+    Console.Error.WriteLine("       RomForge.SuperCompare contexts-inspect FILE_CONTEXTS");
     return 2;
 }
 
@@ -51,6 +58,16 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (vintfInspect || elfInspect || contextsInspect)
+    {
+        using var stream = File.OpenRead(args[1]);
+        object report;
+        if (vintfInspect) report = VintfInventory.Read(stream);
+        else if (elfInspect) report = ElfInspector.Read(stream);
+        else { using var reader = new StreamReader(stream); report = FileContextsReader.Read(reader); }
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return 0;
+    }
     if (fstabInspect)
     {
         using var reader = File.OpenText(args[1]);
