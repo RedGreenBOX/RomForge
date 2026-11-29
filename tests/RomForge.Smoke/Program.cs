@@ -46,4 +46,5 @@ try
 }
 finally { File.Delete(path); }
 FormatChecks.Run();
+SparseWriterChecks.Run();
 Console.WriteLine("Smoke and format checks passed");

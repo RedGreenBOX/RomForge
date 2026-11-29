@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 namespace RomForge.Core;
 
 public sealed record SparseResult(long BytesWritten, uint Crc32, uint ChunkCount);
-public static class SparseConverter
+public static partial class SparseConverter
 {
     private static readonly uint[] Table = Enumerable.Range(0,256).Select(i => {
         uint c=(uint)i; for(int j=0;j<8;j++) c=(c&1)!=0 ? 0xedb88320u^(c>>1) : c>>1; return c;
