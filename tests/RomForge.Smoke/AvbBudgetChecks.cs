@@ -37,6 +37,9 @@ internal static class AvbBudgetChecks
         Reject<InvalidDataException>(()=>SuperBudgetPlanner.Analyze(meta,new Dictionary<string,ulong>{{"other",4096}},0));
         var overlap=meta with{Partitions=[meta.Partitions[0],new("vendor_a","main",1,4096,[new(8,0,44,0)])]};
         Reject<InvalidDataException>(()=>SuperBudgetPlanner.Analyze(overlap,new Dictionary<string,ulong>(),0));
-        Console.WriteLine("13 AVB and super budget checks passed");
+        var metadataOverlap=meta with{Devices=[meta.Devices[0] with{FirstLogicalSector=8}]};
+        Reject<InvalidDataException>(()=>SuperBudgetPlanner.Analyze(metadataOverlap,new Dictionary<string,ulong>(),0));
+        Reject<NotSupportedException>(()=>SuperExtentAllocator.Allocate(metadataOverlap,new Dictionary<string,ulong>(),0));
+        Console.WriteLine("15 AVB and super budget checks passed");
     }
 }

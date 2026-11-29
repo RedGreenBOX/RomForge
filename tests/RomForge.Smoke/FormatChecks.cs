@@ -21,6 +21,9 @@ internal static class FormatChecks
         var expanded=SparseConverter.Expand(sparse,raw,12);
         Assert(expanded.BytesWritten==12 && raw.ToArray().SequenceEqual(new byte[]{1,2,3,4,5,6,7,8,0,0,0,0}));
         sparse.Position=0;Reject(()=>SparseConverter.Expand(sparse,new MemoryStream(),11));
+        using var canceledInput=new MemoryStream(sparse.ToArray());using var canceledOutput=new MemoryStream();
+        try { SparseConverter.Expand(canceledInput,canceledOutput,12,new CancellationToken(true)); throw new Exception("Cancellation ignored."); }
+        catch(OperationCanceledException) { Assert(canceledInput.Position==0&&canceledOutput.Length==0); }
         var corrupt=sparse.ToArray();corrupt[24]=1;Reject(()=>SparseConverter.Expand(new MemoryStream(corrupt),new MemoryStream(),12));
         byte[] manifest=[0x6a,0x08,0x0a,0x06,115,121,115,116,101,109];
         byte[] payload=new byte[24+manifest.Length];"CrAU"u8.CopyTo(payload);

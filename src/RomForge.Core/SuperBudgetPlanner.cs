@@ -11,12 +11,13 @@ public static class SuperBudgetPlanner
         if(metadata.Devices.Count!=1)throw new NotSupportedException("Single-device budget only.");
         var device=metadata.Devices[0];
         ulong block=metadata.Geometry.LogicalBlockSize;
-        if(block==0||block%512!=0||device.FirstLogicalSector>device.SizeBytes/512)
+        if(block==0||block%512!=0||device.SizeBytes%512!=0||device.FirstLogicalSector>device.SizeBytes/512||
+            metadata.Geometry.MetadataRegionEnd<0||device.FirstLogicalSector*512<(ulong)metadata.Geometry.MetadataRegionEnd)
             throw new InvalidDataException("Invalid super geometry.");
         ulong capacity=device.SizeBytes-device.FirstLogicalSector*512;
         ulong Align(ulong size)
         {
-            ulong rest=size%block;return rest==0?size:checked(size+block-rest);
+            ulong rest=size%block;return rest==0?size:checked(size+(block-rest));
         }
         ulong reserve=Align(reserveBytes);
         var groups=metadata.Groups.ToDictionary(g=>g.Name,StringComparer.Ordinal);

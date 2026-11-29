@@ -74,16 +74,17 @@ public static partial class SparseConverter
         destination=Path.GetFullPath(destination);
         if(File.Exists(destination)) throw new IOException("Destination already exists.");
         string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";
+        bool created=false;
         try
         {
             SparseWriteResult result;
             using(var input=File.OpenRead(source))
             using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
-            {result=Encode(input,output,blockSize,maxOutputBytes,token);output.Flush(true);}
+            {created=true;result=Encode(input,output,blockSize,maxOutputBytes,token);output.Flush(true);}
             token.ThrowIfCancellationRequested();
-            File.Move(temporary,destination,false);
+            File.Move(temporary,destination,false);created=false;
             return result;
         }
-        finally {if(File.Exists(temporary)) File.Delete(temporary);}
+        finally {if(created) File.Delete(temporary);}
     }
 }

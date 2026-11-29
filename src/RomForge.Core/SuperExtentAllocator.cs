@@ -12,7 +12,8 @@ public static class SuperExtentAllocator
         var d=template.Devices[0];
         ulong block=template.Geometry.LogicalBlockSize;
         if(block<512||(block&(block-1))!=0||d.AlignmentOffsetBytes!=0||
-            d.SizeBytes%512!=0||d.FirstLogicalSector>d.SizeBytes/512)
+            d.SizeBytes%512!=0||d.FirstLogicalSector>d.SizeBytes/512||
+            template.Geometry.MetadataRegionEnd<0||d.FirstLogicalSector*512<(ulong)template.Geometry.MetadataRegionEnd)
             throw new NotSupportedException("Unsupported allocation geometry.");
         ulong alignment=d.AlignmentBytes==0?block:d.AlignmentBytes;
         if((alignment&(alignment-1))!=0||alignment%512!=0)

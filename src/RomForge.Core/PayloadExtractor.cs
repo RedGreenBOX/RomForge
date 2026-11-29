@@ -21,6 +21,7 @@ public static partial class PayloadReader
         if(ReferenceEquals(input,output)||!output.CanRead||!output.CanWrite||!output.CanSeek||
             output.Position!=0||output.Length!=0||maxOutputBytes<0)
             throw new ArgumentException("Empty, seekable read/write output required.");
+        token.ThrowIfCancellationRequested();
         var inventory=Read(input);
         if(inventory.MinorVersion!=0||inventory.PartialUpdate)
             throw new NotSupportedException("Only full non-partial OTA payloads are supported.");
@@ -138,15 +139,16 @@ public static partial class PayloadReader
         destination=Path.GetFullPath(destination);
         if(File.Exists(destination))throw new IOException("Destination already exists.");
         string temp=destination+"."+Guid.NewGuid().ToString("N")+".partial";
+        bool created=false;
         try
         {
             PayloadExtractionResult result;
             using(var input=File.OpenRead(source))
             using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
-            {result=Extract(input,output,partition,maxOutputBytes,token);output.Flush(true);}
-            token.ThrowIfCancellationRequested();File.Move(temp,destination,false);return result;
+            {created=true;result=Extract(input,output,partition,maxOutputBytes,token);output.Flush(true);}
+            token.ThrowIfCancellationRequested();File.Move(temp,destination,false);created=false;return result;
         }
-        finally{if(File.Exists(temp))File.Delete(temp);}
+        finally{if(created)File.Delete(temp);}
     }
     private static Partition ParsePartition(ReadOnlySpan<byte> bytes)
     {

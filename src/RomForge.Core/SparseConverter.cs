@@ -14,6 +14,7 @@ public static partial class SparseConverter
         if (ReferenceEquals(input,output) || !input.CanRead || !output.CanWrite || maxOutputBytes<0)
             throw new ArgumentException("Invalid streams or limit.");
         if (output.CanSeek && (output.Position!=0 || output.Length!=0)) throw new ArgumentException("Output must be empty.");
+        token.ThrowIfCancellationRequested();
         var h=new byte[28]; input.ReadExactly(h);
         if (U32(h,0)!=0xed26ff3a || U16(h,4)!=1 || U16(h,6)!=0) throw new InvalidDataException("Unsupported sparse version.");
         int fh=U16(h,8), ch=U16(h,10); uint block=U32(h,12), blocks=U32(h,16), chunks=U32(h,20), expectedCrc=U32(h,24);
@@ -34,8 +35,12 @@ public static partial class SparseConverter
             switch(type)
             {
                 case 0xcac1 when data==bytes: break;
-                case 0xcac2 when data==4: input.ReadExactly(word); for(int j=0;j<buffer.Length;j+=4) word.CopyTo(buffer,j); break;
-                case 0xcac3 when data==0: Array.Clear(buffer); break;
+                case 0xcac2 when data==4:
+                    input.ReadExactly(word);
+                    int fillBytes=(int)Math.Min((ulong)buffer.Length,bytes);
+                    for(int j=0;j<fillBytes;j+=4) word.CopyTo(buffer,j);
+                    break;
+                case 0xcac3 when data==0: buffer.AsSpan(0,(int)Math.Min((ulong)buffer.Length,bytes)).Clear(); break;
                 case 0xcac4 when n==0 && data==4:
                     input.ReadExactly(word);
                     if(U32(word,0)!=~crc) throw new InvalidDataException("Sparse chunk CRC mismatch.");
@@ -62,13 +67,14 @@ public static partial class SparseConverter
         destination=Path.GetFullPath(destination);
         if(File.Exists(destination)) throw new IOException("Destination already exists.");
         string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";
+        bool created=false;
         try {
             SparseResult result;
             using(var input=File.OpenRead(source))
             using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            { result=Expand(input,output,maxOutputBytes,token); output.Flush(true); }
-            token.ThrowIfCancellationRequested(); File.Move(temporary,destination,false); return result;
-        } finally { if(File.Exists(temporary)) File.Delete(temporary); }
+            { created=true; result=Expand(input,output,maxOutputBytes,token); output.Flush(true); }
+            token.ThrowIfCancellationRequested(); File.Move(temporary,destination,false); created=false; return result;
+        } finally { if(created) File.Delete(temporary); }
     }
     private static ushort U16(byte[] a,int i)=>BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(i));
     private static uint U32(byte[] a,int i)=>BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(i));
