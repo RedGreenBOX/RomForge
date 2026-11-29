@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var nativeErofs = args.Length > 0 && args[0] == "native-erofs";
 var workspaceLinks = args.Length > 0 && args[0] == "workspace-links";
 var ramdiskInspect = args.Length > 0 && args[0] == "ramdisk-inspect";
 var ramdiskRepack = args.Length > 0 && args[0] == "ramdisk-repack";
@@ -49,7 +50,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = workspaceLinks ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+var valid = nativeErofs ? args.Length == 4
+    : workspaceLinks ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : ramdiskInspect ? args.Length == 3 && int.TryParse(args[2],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : ramdiskRepack ? args.Length == 4
     : bootRepack ? args.Length == 5
@@ -135,6 +137,7 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare boot-extract BOOT.img SECTION OUTPUT MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare boot-repack BOOT.img RAMDISK OUTPUT.img RECIPE.json");
     Console.Error.WriteLine("       RomForge.SuperCompare workspace-links WORKSPACE OUTPUT_DIR MAX_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare native-erofs WORKSPACE OUTPUT.img RECIPE.json");
     return 2;
 }
 
@@ -147,6 +150,12 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if(nativeErofs)
+    {
+        var result=NativeErofsWriter.Build(args[1],args[2],NativeErofsRecipe.ReadFile(args[3]),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(result,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if(workspaceLinks)
     {
         var report=LinuxLinkMaterializer.Materialize(args[1],args[2],long.Parse(args[3],CultureInfo.InvariantCulture),cancellation.Token);
