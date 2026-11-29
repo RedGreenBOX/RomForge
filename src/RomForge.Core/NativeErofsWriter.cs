@@ -47,6 +47,7 @@ public static class NativeErofsWriter
         var byId=new Dictionary<ulong,InodePlan>();
         var plans=new List<InodePlan>();var blobNames=new HashSet<string>(StringComparer.Ordinal);
         long content=0,attributes=0;
+        byte[] transferBuffer=new byte[1024*1024];
         foreach(var entry in manifest.Entries.OrderBy(x=>x.Path=="/"?0:1).ThenBy(x=>x.Path,StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();ValidatePath(entry.Path);
@@ -109,6 +110,7 @@ public static class NativeErofsWriter
         }
         foreach(var plan in plans)
         {
+            token.ThrowIfCancellationRequested();
             if(plan.Children==null){plan.Links=(uint)plan.Aliases.Count;continue;}
             string path=plan.Entry.Path;int slash=path.LastIndexOf('/');
             string parent=path=="/"||slash==0?"/":path[..slash];
@@ -151,6 +153,7 @@ public static class NativeErofsWriter
         ulong meta=0;
         foreach(var plan in plans)
         {
+            token.ThrowIfCancellationRequested();
             int bytes=64+plan.Xattrs.Length;
             if(bytes>Block)throw new NotSupportedException("Inline xattrs exceed one metadata block.");
             // Only flat regular files and symbolic links; compressed tails
@@ -177,6 +180,7 @@ public static class NativeErofsWriter
         ulong next=1+Align(meta,Block)/Block;
         foreach(var plan in plans)
         {
+            token.ThrowIfCancellationRequested();
             if(plan.Size==0||plan.Size==(ulong)plan.TailBytes){plan.Start=uint.MaxValue;continue;}
             if(next>=uint.MaxValue)throw new InvalidDataException("32-bit EROFS block address exceeded.");
             plan.Start=(uint)next;next=checked(next+(plan.Runs!=null?(ulong)plan.Runs.Count:Align(plan.Size-(uint)plan.TailBytes,Block)/Block));
@@ -224,8 +228,8 @@ public static class NativeErofsWriter
                         if(plan.Size>(ulong)plan.TailBytes)f.Position=(long)plan.Start*Block;
                         for(int i=0;i<plan.Aliases.Count;i++)
                             if(i==0&&plan.Runs!=null)WriteCompressed(workspace,plan,f,token);
-                            else if(i==0&&plan.TailBytes>0)CopyFlatWithTail(workspace,plan,f,tailOffset,token);
-                            else CopyBlob(workspace,plan.Aliases[i],i==0?f:Stream.Null,token);
+                            else if(i==0&&plan.TailBytes>0)CopyFlatWithTail(workspace,plan,f,tailOffset,transferBuffer,token);
+                            else CopyBlob(workspace,plan.Aliases[i],i==0?f:Stream.Null,transferBuffer,token);
                     }
                 }
                 f.Flush(true);
@@ -401,14 +405,13 @@ public static class NativeErofsWriter
             throw new InvalidDataException("Link target mismatch.");
         return bytes;
     }
-    private static void CopyFlatWithTail(string workspace,InodePlan plan,Stream output,long tailOffset,CancellationToken token)
+    private static void CopyFlatWithTail(string workspace,InodePlan plan,Stream output,long tailOffset,byte[] buffer,CancellationToken token)
     {
         var entry=plan.Entry;
         string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
         using var input=File.OpenRead(path);
         if((ulong)input.Length!=plan.Size)throw new InvalidDataException("Inline blob size mismatch.");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer=new byte[1024*1024];
         long left=input.Length-plan.TailBytes;
         if(left!=0)output.Position=(long)plan.Start*Block;
         while(left>0)
@@ -422,13 +425,13 @@ public static class NativeErofsWriter
             throw new InvalidDataException("Inline blob digest mismatch.");
         output.Position=tailOffset;output.Write(buffer,0,plan.TailBytes);
     }
-    private static void CopyBlob(string workspace,WorkspaceEntry entry,Stream output,CancellationToken token)
+    private static void CopyBlob(string workspace,WorkspaceEntry entry,Stream output,byte[] buffer,CancellationToken token)
     {
         string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
         using var input=File.OpenRead(path);
         if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer=new byte[1024*1024];long left=input.Length;
+        long left=input.Length;
         while(left>0)
         {
             token.ThrowIfCancellationRequested();int n=(int)Math.Min(left,buffer.Length);

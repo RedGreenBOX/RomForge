@@ -56,8 +56,8 @@ public static class NativeExt4Writer
         if(!layout.LowerBoundFits&&!recipe.SparseFiles)throw new InvalidDataException("Insufficient data capacity.");
         if(layout.Groups.Count>4096)throw new NotSupportedException("Native group count limit exceeded.");
         var groups=layout.Groups.Select(p=>new Group{Plan=p}).ToArray();
-        // Limit in-memory bitmap and per-inode state independently from image size.
-        if(groups.Length>4096)throw new NotSupportedException("Native group count limit exceeded.");
+        // Reuse one transfer buffer throughout planning and serialization.
+        byte[] transferBuffer=new byte[1024*1024];
         var nodes=new List<NodePlan>();var byPath=new Dictionary<string,NodePlan>(StringComparer.Ordinal);
         var byId=new Dictionary<ulong,NodePlan>();var blobIds=new HashSet<string>(StringComparer.Ordinal);
         uint nextInode=11;long content=0,attrBytes=0;
@@ -113,6 +113,7 @@ public static class NativeExt4Writer
             throw new InvalidDataException("Root or content ledger mismatch.");
         foreach(var (path,p) in byPath)
         {
+            token.ThrowIfCancellationRequested();
             if(path=="/")continue;
             int slash=path.LastIndexOf('/');string parent=slash==0?"/":path[..slash];
             if(!byPath.TryGetValue(parent,out var q)||q.Children==null)throw new InvalidDataException("Missing directory parent.");
@@ -124,6 +125,7 @@ public static class NativeExt4Writer
         uint ipg=layout.InodesPerGroup;ulong totalBlocks=(ulong)recipe.ImageBytes/Block;
         foreach(var g in groups)
         {
+            token.ThrowIfCancellationRequested();
             ulong actual=Math.Min((ulong)layout.BlocksPerGroup,totalBlocks-g.Plan.FirstBlock);
             for(ulong i=0;i<g.Plan.DataStart-g.Plan.FirstBlock;i++)Bit(g.Blocks,(uint)i);
             for(ulong i=actual;i<32768;i++)Bit(g.Blocks,(uint)i);
@@ -136,6 +138,7 @@ public static class NativeExt4Writer
             var result=new List<Run>();
             while(count>0)
             {
+                token.ThrowIfCancellationRequested();
                 while(groupIndex<groups.Length&&groups[groupIndex].UsedData==groups[groupIndex].Plan.DataCapacity)groupIndex++;
                 if(groupIndex==groups.Length)throw new InvalidDataException("Image capacity exhausted.");
                 var g=groups[groupIndex];uint take=(uint)Math.Min(Math.Min(count,g.Plan.DataCapacity-g.UsedData),32768ul);
@@ -168,7 +171,7 @@ public static class NativeExt4Writer
             if(p.Links>65000)throw new NotSupportedException("Link count outside supported range.");
             if(p.Entry.Node.Type==0x8000&&recipe.SparseFiles)
             {
-                foreach(var region in NonzeroRegions(workspace,p.Entry,token))
+                foreach(var region in NonzeroRegions(workspace,p.Entry,transferBuffer,token))
                 {
                     p.Runs.AddRange(Allocate(region.Count,region.Logical));
                     if(p.Runs.Count>65536)throw new NotSupportedException("Sparse extent limit exceeded.");
@@ -269,7 +272,7 @@ public static class NativeExt4Writer
                     if(p.Children!=null)
                     {
                         using var data=new MemoryStream();WriteDirectory(data,p.Children,directoryCapacity,recipe.MetadataChecksums,inodeSeed,token);data.Position=0;
-                        WriteData(f,data,p.Runs,p.Size,null,token);
+                        WriteData(f,data,p.Runs,p.Size,null,transferBuffer,token);
                     }
                     else if(p.Link!=null&&!p.FastLink)
                     {f.Position=(long)p.Runs[0].Start*Block;f.Write(p.Link);}
@@ -280,7 +283,7 @@ public static class NativeExt4Writer
                             var e=p.Aliases[i];string path=Path.Combine(workspace,"blobs",e.Blob!);ImageWorkspace.Ordinary(path);
                             using var data=File.OpenRead(path);
                             if((ulong)data.Length!=p.Size)throw new InvalidDataException("Blob length mismatch.");
-                            if(i==0)WriteData(f,data,p.Runs,p.Size,SuperBuildRecipe.Digest(e.Sha256),token);
+                            if(i==0)WriteData(f,data,p.Runs,p.Size,SuperBuildRecipe.Digest(e.Sha256),transferBuffer,token);
                             else if(PipelinePaths.Hash(path,token)!=SuperBuildRecipe.Digest(e.Sha256))throw new InvalidDataException("Alias hash mismatch.");
                         }
                     }
@@ -445,14 +448,14 @@ public static class NativeExt4Writer
     private sealed record LogicalRegion(uint Logical,uint Count);
     // Infer holes from content, not original allocation evidence. Read and hash
     // the whole blob before planning; bounded region count and fixed memory.
-    private static IReadOnlyList<LogicalRegion> NonzeroRegions(string workspace,WorkspaceEntry entry,CancellationToken token)
+    private static IReadOnlyList<LogicalRegion> NonzeroRegions(string workspace,WorkspaceEntry entry,byte[] buffer,CancellationToken token)
     {
         string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
         using var input=File.OpenRead(path);
         if((ulong)input.Length!=entry.Node.Size||Ceil(entry.Node.Size,Block)>uint.MaxValue)
             throw new InvalidDataException("Sparse blob size outside supported logical address range.");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer=new byte[1024*1024];long left=input.Length;uint logical=0;
+        long left=input.Length;uint logical=0;
         var regions=new List<LogicalRegion>();
         while(left>0)
         {
@@ -477,13 +480,12 @@ public static class NativeExt4Writer
     }
     private static bool HasNonzero(ReadOnlySpan<byte> data)
     {
-        foreach(byte x in data)if(x!=0)return true;
-        return false;
+        return data.ContainsAnyExcept((byte)0);
     }
-    private static void WriteData(Stream output,Stream input,List<Run> runs,ulong size,string? expected,CancellationToken token)
+    private static void WriteData(Stream output,Stream input,List<Run> runs,ulong size,string? expected,byte[] bytes,CancellationToken token)
     {
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] bytes=new byte[1024*1024];ulong position=0;
+        ulong position=0;
         void Transfer(ulong count,bool hole)
         {
             while(count>0)

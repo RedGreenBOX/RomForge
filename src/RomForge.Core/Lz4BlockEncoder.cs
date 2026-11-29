@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 namespace RomForge.Core;
 
@@ -7,12 +8,17 @@ public static class Lz4BlockEncoder
     public static byte[] Encode(ReadOnlySpan<byte> input,CancellationToken token=default)
     {
         if(input.Length>8*1024*1024)throw new InvalidDataException("LZ4 input exceeds block limit.");
-        var positions=new int[65536];Array.Fill(positions,-1);
+        token.ThrowIfCancellationRequested();
+        int[] positions=ArrayPool<int>.Shared.Rent(65536);
+        try
+        {
+        positions.AsSpan(0,65536).Fill(-1);
         using var output=new MemoryStream();
-        int anchor=0,pos=0;
+        int anchor=0,pos=0,nextCancellationCheck=0;
         while(pos<=input.Length-12)
         {
-            if((pos&4095)==0)token.ThrowIfCancellationRequested();
+            if(pos>=nextCancellationCheck)
+            {token.ThrowIfCancellationRequested();nextCancellationCheck=pos+4096;}
             int h=Hash(input[pos..]);int prior=positions[h];positions[h]=pos;
             if(prior<0||pos-prior>65535||!input.Slice(prior,4).SequenceEqual(input.Slice(pos,4)))
             {pos++;continue;}
@@ -27,6 +33,7 @@ public static class Lz4BlockEncoder
                 positions[Hash(input[p..])]=p;
             anchor=pos=end;
         }
+        token.ThrowIfCancellationRequested();
         Emit(output,input[anchor..],0,0);
         byte[] encoded=output.ToArray();
         // A literal-only block is always a valid fallback for incompressible data.
@@ -37,6 +44,8 @@ public static class Lz4BlockEncoder
             Emit(output,input,0,0);encoded=output.ToArray();
         }
         return encoded;
+        }
+        finally{ArrayPool<int>.Shared.Return(positions);}
     }
     private static int Hash(ReadOnlySpan<byte> b)=>(int)(unchecked(BinaryPrimitives.ReadUInt32LittleEndian(b)*2654435761u)>>16);
     private static void Emit(Stream output,ReadOnlySpan<byte> literal,int distance,int match)

@@ -20,6 +20,18 @@ internal static class PatchCodecChecks
         Reject<InvalidDataException>(()=>Lz4BlockDecoder.Decode([0x30,97],3));
         Reject<InvalidDataException>(()=>Lz4BlockDecoder.Decode([0x30,97,98,99],2));
         Reject<InvalidDataException>(()=>Lz4BlockDecoder.Decode([0],1024,100));
+        Reject<OperationCanceledException>(()=>Lz4BlockEncoder.Encode([],new CancellationToken(true)));
+        var rng=new Random(1729);
+        foreach(int size in new[]{0,1,11,12,15,4096,16384,65536})
+        {
+            byte[] random=new byte[size];rng.NextBytes(random);
+            Check(Lz4BlockDecoder.Decode(Lz4BlockEncoder.Encode(random),size).SequenceEqual(random));
+            Array.Fill(random,(byte)0x41);
+            Check(Lz4BlockDecoder.Decode(Lz4BlockEncoder.Encode(random),size).SequenceEqual(random));
+        }
+        using var canceledFrame=new MemoryStream();
+        Reject<OperationCanceledException>(()=>Lz4LegacyFrame.Encode([1],canceledFrame,new CancellationToken(true)));
+        Check(canceledFrame.Length==0);
         var root=Directory.CreateTempSubdirectory("romforge-patch-");
         string P(string n)=>Path.Combine(root.FullName,n);
         byte[] a="abcdef"u8.ToArray(),b="aXYdef"u8.ToArray();
@@ -44,6 +56,6 @@ internal static class PatchCodecChecks
         var fs=new Ext4Reader(new MemoryStream(ext));
         Check(fs.ReadAllXattrs(2).Single().ValueBase64=="dGVzdA==");
         W16(ext,entry+2,32);Reject<InvalidDataException>(()=>fs.ReadAllXattrs(2));
-        Console.WriteLine("18 patch, codec and external xattr checks passed");
+        Console.WriteLine("37 patch, codec and external xattr checks passed");
     }
 }

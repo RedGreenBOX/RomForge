@@ -13,6 +13,7 @@ public static class Lz4LegacyFrame
     {
         if(!IsLegacy(bytes)||maxDecodedBytes<0||maxDecodedBytes>RamdiskEngine.Maximum)
             throw new InvalidDataException("Invalid legacy LZ4 frame or output limit.");
+        token.ThrowIfCancellationRequested();
         using var output=new MemoryStream();int pos=4;int blocks=0;
         while(pos<bytes.Length)
         {
@@ -35,6 +36,7 @@ public static class Lz4LegacyFrame
     {
         if(bytes.Length==0||bytes.Length>RamdiskEngine.Maximum||!output.CanWrite)
             throw new InvalidDataException("Invalid legacy LZ4 input.");
+        token.ThrowIfCancellationRequested();
         Span<byte> number=stackalloc byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(number,Magic);output.Write(number);
         int pos=0;
