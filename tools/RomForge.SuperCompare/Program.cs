@@ -5,10 +5,12 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
-if (args.Length is < 4 or > 5 ||
-    (args.Length == 5 && !uint.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)))
+var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
+var valid = inspect ? args.Length is 2 or 3 && IsSlot(args, 2) : args.Length is 4 or 5 && IsSlot(args, 4);
+if (!valid)
 {
-    Console.Error.WriteLine("Usage: dotnet run --project tools/RomForge.SuperCompare -- STOCK.img REBUILT.img TOOL_DIR REPORT.json [SLOT]");
+    Console.Error.WriteLine("Usage: RomForge.SuperCompare STOCK.img REBUILT.img TOOL_DIR REPORT.json [SLOT]");
+    Console.Error.WriteLine("       RomForge.SuperCompare inspect SUPER.img [SLOT]");
     return 2;
 }
 
@@ -21,6 +23,16 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (inspect)
+    {
+        var slotNumber = args.Length == 3 ? uint.Parse(args[2], CultureInfo.InvariantCulture) : 0;
+        var metadata = await InspectImage(args[1], slotNumber, cancellation.Token);
+        await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), metadata,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }, cancellation.Token);
+        Console.WriteLine();
+        return 0;
+    }
+
     var stock = Path.GetFullPath(args[0]);
     var rebuilt = Path.GetFullPath(args[1]);
     var toolDirectory = Path.GetFullPath(args[2]);
@@ -200,5 +212,34 @@ catch (Exception exception)
     return 2;
 }
 
+static bool IsSlot(string[] arguments, int index) =>
+    arguments.Length <= index || uint.TryParse(arguments[index], NumberStyles.None, CultureInfo.InvariantCulture, out _);
+
+static async Task<SuperMetadata> InspectImage(string source, uint slot, CancellationToken token)
+{
+    var kind = await ImageProbe.IdentifyFileAsync(source, token);
+    if (kind == ImageKind.Super)
+    {
+        await using var image = File.OpenRead(source);
+        return SuperMetadataReader.Read(image, slot);
+    }
+    if (kind != ImageKind.Sparse)
+        throw new InvalidDataException($"Expected a RAW or Sparse super image, found {kind}.");
+
+    var work = Directory.CreateTempSubdirectory("romforge-inspect-");
+    try
+    {
+        var raw = Path.Combine(work.FullName, "super.raw.img");
+        SparseConverter.ExpandFile(source, raw, new DriveInfo(work.FullName).AvailableFreeSpace, token);
+        await using var image = File.OpenRead(raw);
+        return SuperMetadataReader.Read(image, slot);
+    }
+    finally
+    {
+        work.Delete(recursive: true);
+    }
+}
+
 record Partition(long Bytes, string Sha256);
 record Image(string Path, string Format, string Metadata, SortedDictionary<string, Partition> Partitions);
+
