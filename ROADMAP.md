@@ -1,10 +1,11 @@
 # Roadmap
-Status as of initial commit: only design/static audit and image probe source are present. Compilation and device validation pending.
+The core smoke tests and standalone SuperCompare CLI are available. Windows dev builds are published by GitHub Actions. Device validation is pending.
 - [x] 1. Define test target and stable stack.
 - [x] 2. Static audit of supplied MIK distribution, capability mapping.
 - [ ] 3. Import previous prototype, implement WinUI 3 UI and validate build on Windows x64/ARM64.
 - [ ] 4. Native format probing and fixture tests, verified tool registry, safe process runner.
 - [ ] 5. ZIP/TAR/payload/Sparse/Super extraction with resumable cache.
+  - Native inspection of RAW/Sparse Super metadata, logical partition extents and group capacity is available from the dev CLI.
 - [ ] 6. EROFS/EXT4 workspace and metadata-preserving roundtrip.
 - [ ] 7. Boot/DTBO, device and ROM profiles, stock firmware inventory.
 - [ ] 8. HAL/VINTF, ABI and SELinux compatibility diagnostics.
