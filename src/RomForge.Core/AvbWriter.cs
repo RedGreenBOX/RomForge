@@ -128,7 +128,7 @@ public static class AvbWriter
         finally{if(created)File.Delete(stage);}
     }
 
-    private static RSA ReadKey(string path)
+    internal static RSA ReadKey(string path)
     {
         ImageWorkspace.Ordinary(path);
         using var f=File.OpenRead(path);
@@ -145,7 +145,7 @@ public static class AvbWriter
         catch{rsa.Dispose();throw;}
         finally{CryptographicOperations.ZeroMemory(bytes);if(chars!=null)Array.Clear(chars);}
     }
-    private static byte[] EncodePublicKey(RSA rsa)
+    internal static byte[] EncodePublicKey(RSA rsa)
     {
         var p=rsa.ExportParameters(false);
         byte[] modulus=p.Modulus??throw new CryptographicException("Missing RSA modulus.");
@@ -163,7 +163,7 @@ public static class AvbWriter
         modulus.CopyTo(key,8);rr.CopyTo(key,key.Length-rr.Length);
         return key;
     }
-    private static byte[] BuildVbmeta(RSA rsa,byte[] key,byte[] descriptor,HashAlgorithmName alg,ulong rollback)
+    internal static byte[] BuildVbmeta(RSA rsa,byte[] key,byte[] descriptor,HashAlgorithmName alg,ulong rollback)
     {
         int hashBytes=alg==HashAlgorithmName.SHA256?32:64,signatureBytes=rsa.KeySize/8;
         uint algorithm=(uint)(rsa.KeySize switch{2048=>1,4096=>2,8192=>3,_=>throw new NotSupportedException()});

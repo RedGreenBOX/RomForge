@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "sourceSuper": "D:\\ROM\\super.img",
+  "super": {
+    "schemaVersion": 1,
+    "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "slot": 0,
+    "maxSuperBytes": 17179869184,
+    "reserveBytes": 1073741824,
+    "maxTotalContentBytes": 8589934592,
+    "partitions": [
+      {
+        "partition": "system_a",
+        "workspace": "D:\\ROM\\system-workspace",
+        "patch": null,
+        "rebuild": {
+          "schemaVersion": 1,
+          "partition": "system_a",
+          "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "format": "erofs",
+          "mountPoint": "/system",
+          "maxContentBytes": 8589934592,
+          "maxImageBytes": 6442450944,
+          "compression": "lz4",
+          "mkfs": null,
+          "populate": null,
+          "backend": "native-erofs",
+          "timestampSeconds": 0
+        }
+      }
+    ]
+  },
+  "publicKeySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "signatureHashAlgorithm": "sha256",
+  "vbmetaRollbackIndex": 0,
+  "maxBootBytes": 268435456,
+  "logicalSigning": [
+    {
+      "partition": "system_a",
+      "signing": {
+        "descriptorName": "system",
+        "mode": "hashtree-footer",
+        "publicKeySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hashAlgorithm": "sha256",
+        "signatureHashAlgorithm": "sha256",
+        "saltHex": "",
+        "rollbackIndex": 0,
+        "partitionBytes": 7516192768,
+        "maxTreeBytes": 268435456
+      }
+    }
+  ],
+  "boot": [
+    {
+      "partition": "boot",
+      "source": "D:\\ROM\\boot-unsigned.img",
+      "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "fragment": null,
+      "maxBytes": 67108864,
+      "ramdisk": {
+        "schemaVersion": 1,
+        "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "maxDecodedBytes": 67108864,
+        "edits": []
+      },
+      "signing": {
+        "descriptorName": "boot",
+        "mode": "hash-footer",
+        "publicKeySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hashAlgorithm": "sha256",
+        "signatureHashAlgorithm": "sha256",
+        "saltHex": "",
+        "rollbackIndex": 0,
+        "partitionBytes": 134217728,
+        "maxTreeBytes": 268435456
+      }
+    }
+  ]
+}
