@@ -1,3 +1,4 @@
+using FileSystemInfo = RomForge.Core.FileSystemInfo;
 using RomForge.Core;
 internal static class FstabChecks
 {
