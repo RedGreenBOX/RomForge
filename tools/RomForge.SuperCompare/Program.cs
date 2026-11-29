@@ -6,11 +6,15 @@ using System.Text.RegularExpressions;
 using RomForge.Core;
 
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
-var valid = inspect ? args.Length is 2 or 3 && IsSlot(args, 2) : args.Length is 4 or 5 && IsSlot(args, 4);
+var extract = args.Length > 0 && args[0] == "extract";
+var valid = inspect ? args.Length is 2 or 3 && IsSlot(args, 2)
+    : extract ? args.Length >= 4 && (args[3] != "--slot" || args.Length >= 6 && IsSlot(args, 4))
+    : args.Length is 4 or 5 && IsSlot(args, 4);
 if (!valid)
 {
     Console.Error.WriteLine("Usage: RomForge.SuperCompare STOCK.img REBUILT.img TOOL_DIR REPORT.json [SLOT]");
     Console.Error.WriteLine("       RomForge.SuperCompare inspect SUPER.img [SLOT]");
+    Console.Error.WriteLine("       RomForge.SuperCompare extract SUPER.img OUTPUT_DIR [--slot N] PARTITION [...]");
     return 2;
 }
 
@@ -26,10 +30,21 @@ try
     if (inspect)
     {
         var slotNumber = args.Length == 3 ? uint.Parse(args[2], CultureInfo.InvariantCulture) : 0;
-        var metadata = await InspectImage(args[1], slotNumber, cancellation.Token);
+        var metadata = await WithRawImage(args[1], image => Task.FromResult(SuperMetadataReader.Read(image, slotNumber)),
+            cancellation.Token);
         await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), metadata,
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }, cancellation.Token);
         Console.WriteLine();
+        return 0;
+    }
+
+    if (extract)
+    {
+        var hasSlot = args[3] == "--slot";
+        var slotNumber = hasSlot ? uint.Parse(args[4], CultureInfo.InvariantCulture) : 0;
+        var names = args[(hasSlot ? 5 : 3)..];
+        await WithRawImage(args[1], image => ExtractPartitions(image, slotNumber, args[2], names, cancellation.Token),
+            cancellation.Token);
         return 0;
     }
 
@@ -203,7 +218,7 @@ try
 }
 catch (OperationCanceledException)
 {
-    Console.Error.WriteLine("Comparison cancelled.");
+    Console.Error.WriteLine("Operation cancelled.");
     return 130;
 }
 catch (Exception exception)
@@ -215,29 +230,78 @@ catch (Exception exception)
 static bool IsSlot(string[] arguments, int index) =>
     arguments.Length <= index || uint.TryParse(arguments[index], NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
-static async Task<SuperMetadata> InspectImage(string source, uint slot, CancellationToken token)
+static async Task<T> WithRawImage<T>(string source, Func<Stream, Task<T>> operation, CancellationToken token)
 {
     var kind = await ImageProbe.IdentifyFileAsync(source, token);
     if (kind == ImageKind.Super)
     {
         await using var image = File.OpenRead(source);
-        return SuperMetadataReader.Read(image, slot);
+        return await operation(image);
     }
     if (kind != ImageKind.Sparse)
         throw new InvalidDataException($"Expected a RAW or Sparse super image, found {kind}.");
 
-    var work = Directory.CreateTempSubdirectory("romforge-inspect-");
+    var work = Directory.CreateTempSubdirectory("romforge-read-super-");
     try
     {
         var raw = Path.Combine(work.FullName, "super.raw.img");
         SparseConverter.ExpandFile(source, raw, new DriveInfo(work.FullName).AvailableFreeSpace, token);
         await using var image = File.OpenRead(raw);
-        return SuperMetadataReader.Read(image, slot);
+        return await operation(image);
     }
     finally
     {
         work.Delete(recursive: true);
     }
+}
+
+static async Task<int> ExtractPartitions(Stream image, uint slot, string outputDirectory, string[] names,
+    CancellationToken token)
+{
+    var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
+    if (Path.Exists(destination))
+        throw new IOException($"Output path already exists: {destination}");
+    var parent = Directory.GetParent(destination)?.FullName;
+    if (parent is null || !Directory.Exists(parent))
+        throw new DirectoryNotFoundException("The parent of the output directory must already exist.");
+
+    var metadata = SuperMetadataReader.Read(image, slot);
+    var available = metadata.Partitions.ToDictionary(partition => partition.Name, StringComparer.Ordinal);
+    var selected = new List<SuperPartition>();
+    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var name in names)
+    {
+        if (!available.TryGetValue(name, out var partition))
+            throw new InvalidDataException($"Partition not found in slot {slot}: {name}");
+        if (!seen.Add(name) || Regex.IsMatch(name, @"\A(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            throw new InvalidDataException($"Duplicate or reserved partition filename: {name}");
+        selected.Add(partition);
+    }
+
+    var staging = Path.Combine(parent, $".romforge-extract-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(staging);
+    try
+    {
+        foreach (var partition in selected)
+        {
+            token.ThrowIfCancellationRequested();
+            await using var output = new FileStream(Path.Combine(staging, partition.Name + ".img"),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous);
+            await SuperPartitionExtractor.CopyAsync(image, partition, output, token);
+        }
+
+        token.ThrowIfCancellationRequested();
+        Directory.Move(staging, destination);
+    }
+    finally
+    {
+        if (Directory.Exists(staging))
+            Directory.Delete(staging, recursive: true);
+    }
+
+    Console.WriteLine($"Extracted {selected.Count} partition(s) to {destination}");
+    return selected.Count;
 }
 
 record Partition(long Bytes, string Sha256);
