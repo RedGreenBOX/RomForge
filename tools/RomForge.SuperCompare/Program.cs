@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var portExecute = args.Length > 0 && args[0] == "port-execute";
+var textPatch = args.Length > 0 && args[0] == "text-patch";
 var metadataExport = args.Length > 0 && args[0] == "metadata-export";
 var workspaceCompare = args.Length > 0 && args[0] == "workspace-compare";
 var portAdapt = args.Length > 0 && args[0] == "port-adapt";
@@ -36,7 +38,9 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = metadataExport ? args.Length == 4
+var valid = portExecute ? args.Length == 8
+    : textPatch ? args.Length == 4
+    : metadataExport ? args.Length == 4
     : workspaceCompare ? args.Length == 3
     : portAdapt ? args.Length == 6
     : workspaceExport ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
@@ -98,6 +102,8 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare metadata-export WORKSPACE MOUNT_POINT OUTPUT_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare workspace-compare BEFORE_WORKSPACE AFTER_WORKSPACE");
     Console.Error.WriteLine("       RomForge.SuperCompare port-adapt PROFILE.json ADAPTER.json BASE_DIR DONOR_DIR STOCK_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare port-execute PROFILE.json ADAPTER.json BASE_DIR DONOR_DIR STOCK_DIR RECIPE.json OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare text-patch SOURCE OUTPUT RECIPE.json");
     return 2;
 }
 
@@ -110,6 +116,20 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (portExecute || textPatch)
+    {
+        object report;
+        if(portExecute)
+        {
+            using var targetProfile=File.OpenRead(args[1]);
+            var policy=PortAdapterPolicy.ReadFile(args[2]);
+            var recipe=PortExecutionRecipe.ReadFile(args[6]);
+            report=await PortRecipeExecutor.ExecuteAsync(PortProfile.Read(targetProfile),policy,args[3],args[4],args[5],recipe,args[7],cancellation.Token);
+        }
+        else report=AndroidTextEditor.Apply(args[1],args[2],AndroidTextEditor.ReadRecipe(args[3]),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (metadataExport || workspaceCompare || portAdapt)
     {
         object report;

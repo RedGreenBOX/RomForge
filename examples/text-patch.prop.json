@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "kind": "build.prop",
+  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "resultSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "properties": [
+    {
+      "key": "ro.product.model",
+      "expected": "Example donor",
+      "replacement": "POCO F7"
+    }
+  ],
+  "fstab": null
+}

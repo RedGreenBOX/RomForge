@@ -1,0 +1,10 @@
+# Offline port recipe execution and text editing
+New commands:
+- port-execute PROFILE.json ADAPTER.json BASE_DIR DONOR_DIR STOCK_DIR RECIPE.json OUTPUT_DIR
+- text-patch SOURCE OUTPUT RECIPE.json
+
+Port recipe schemaVersion=1, codename, maxBytes, partitions=[{partition,role,sha256}]. Supply extracted ROM directories as in port-adapt. The executor reruns the plan, rejects source identity/property blockers, respects adapter narrowing and selects only explicit base/donor OS image candidates with exact SHA-256. Stock firmware is inventoried but never copied into this output. Boot and DTBO are inspected, ordinary filesystem images are format-probed only; Sparse images are not expanded. No inferred mappings or automatic modifications. It stages selected copies and a port-manifest.json with all remaining analysis blockers, then publishes a separate directory. REVIEW_WORKSPACE, flashEnabled=false. The result is not an installer, not a signed image and not evidence of boot compatibility.
+
+Text recipes: schemaVersion=1, kind=build.prop or fstab, sourceSha256, resultSha256, properties (array of {key,expected,replacement}) or fstab (array of {source,mountPoint,expectedFileSystem,replacementFileSystem}); unused array may be null. Text is UTF-8 without BOM. Exact expected values, unique rows, SHA-256 of original and final bytes are mandatory. Property editor permits a small device-description allowlist, rejects conflicting/imported properties and never edits security settings. Modified property rows are normalized, other lines and their line endings retained. Fstab editor changes only the type token for explicitly selected read-only EXT4/EROFS OS mount rows; all flags remain unchanged. It does not prove the new filesystem or kernel support is correct. This is a standalone file operation, not yet integrated into image rebuild/workspace ledger updates. No automatic patch rules supplied for actual OxygenOS builds.
+
+Recipes must be trusted data; no shell or arbitrary commands are accepted. Inputs must remain stable. No manual CI or new tests in this iteration; existing CI remains enabled.
