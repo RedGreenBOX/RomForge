@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var erofsXattrs = args.Length > 0 && args[0] == "erofs-xattrs";
+var erofsClusters = args.Length > 0 && args[0] == "erofs-clusters";
 var treeCompare = args.Length > 0 && args[0] == "fs-compare";
 var imageProps = args.Length > 0 && args[0] == "image-props";
 var extXattrs = args.Length > 0 && args[0] == "ext-xattrs";
@@ -24,7 +26,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = treeCompare ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+var valid = erofsXattrs || erofsClusters ? args.Length == 3 && ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : treeCompare ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : imageProps ? args.Length == 2
     : extXattrs ? args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
     : portPlan ? args.Length == 5
@@ -63,6 +66,8 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare fs-compare BASE.img DONOR.img STOCK.img MAX_HASH_BYTES_PER_IMAGE");
     Console.Error.WriteLine("       RomForge.SuperCompare image-props SYSTEM.img");
     Console.Error.WriteLine("       RomForge.SuperCompare ext-xattrs RAW.img INODE");
+    Console.Error.WriteLine("       RomForge.SuperCompare erofs-xattrs RAW.img NID");
+    Console.Error.WriteLine("       RomForge.SuperCompare erofs-clusters RAW.img NID");
     return 2;
 }
 
@@ -75,6 +80,15 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (erofsXattrs || erofsClusters)
+    {
+        using var image = File.OpenRead(args[1]);
+        var fs = new ErofsFlatReader(image);
+        ulong nid=ulong.Parse(args[2],CultureInfo.InvariantCulture);
+        object report=erofsXattrs?(object)fs.ReadXattrs(nid):fs.ReadLegacyClusters(nid,cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (treeCompare || imageProps || extXattrs)
     {
         using var first=File.OpenRead(args[1]);

@@ -7,7 +7,7 @@ public sealed record ErofsInode(ulong Nid,ushort Mode,uint Uid,uint Gid,ulong Si
 public sealed record ErofsDirectoryEntry(string Name,ulong Nid,byte Type,ErofsInode Inode);
 
 /// <summary>Single-device legacy EROFS inode and flat file reader. Caller owns stable stream; not thread-safe.</summary>
-public sealed class ErofsFlatReader
+public sealed partial class ErofsFlatReader
 {
     private readonly Stream image;
     private readonly FileSystemInfo info;
@@ -42,6 +42,11 @@ public sealed class ErofsFlatReader
         if((inode.Mode&0xf000)!=0x8000||!output.CanWrite||ReferenceEquals(output,image)||maxBytes<0)
             throw new ArgumentException("Regular file and separate output required.");
         if(inode.Size>(ulong)maxBytes)throw new InvalidDataException("File output limit exceeded.");
+        if(inode.DataLayout==1)
+        {
+            CopyLegacyCompressed(inode,output,token);
+            return;
+        }
         var buffer=new byte[info.BlockSize];ulong position=0;
         while(position<inode.Size)
         {
