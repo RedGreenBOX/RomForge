@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "slot": 0,
+  "maxSuperBytes": 34359738368,
+  "reserveBytes": 1073741824,
+  "maxTotalContentBytes": 8589934592,
+  "partitions": [
+    {
+      "partition": "system_a",
+      "workspace": "C:\\RomForge\\system-workspace",
+      "patch": null,
+      "rebuild": {
+        "schemaVersion": 1,
+        "partition": "system_a",
+        "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "format": "erofs",
+        "mountPoint": "/system",
+        "maxContentBytes": 8589934592,
+        "maxImageBytes": 8589934592,
+        "compression": "lz4",
+        "mkfs": {
+          "executable": "C:\\RomForge\\tools\\mkfs.erofs.exe",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "populate": null
+      }
+    }
+  ]
+}

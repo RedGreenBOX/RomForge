@@ -1,7 +1,7 @@
 using System.Xml;
 using System.Xml.Linq;
 namespace RomForge.Core;
-public sealed record VintfHal(string Name,string Format,bool Override,IReadOnlyList<string> Versions,IReadOnlyList<string> Instances);
+public sealed record VintfHal(string Name,string Format,bool Override,IReadOnlyList<string> Versions,IReadOnlyList<string> Instances,bool? Optional=null);
 public sealed record VintfDocument(string Kind,string? Type,string? TargetLevel,IReadOnlyList<VintfHal> Hals);
 public static class VintfInventory
 {
@@ -27,7 +27,7 @@ public static class VintfInventory
                     instances.Add(prefix+"/[regex]"+i.Value.Trim());
             }
             result.Add(new(name,format,(string?)hal.Attribute("override")=="true",
-                hal.Elements("version").Select(e=>e.Value.Trim()).ToArray(),instances.ToArray()));
+                hal.Elements("version").Select(e=>e.Value.Trim()).ToArray(),instances.ToArray(),hal.Attribute("optional") is { } optional ? optional.Value switch {"true"=>true,"false"=>false,_=>null} : null));
         }
         return new(root.Name.LocalName,(string?)root.Attribute("type"),(string?)root.Attribute("target-level")??(string?)root.Attribute("level"),result.AsReadOnly());
     }

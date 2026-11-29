@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var portPipeline = args.Length > 0 && args[0] == "port-pipeline";
+var vintfCompare = args.Length > 0 && args[0] == "vintf-compare";
+var elfResolve = args.Length > 0 && args[0] == "elf-resolve";
 var workspacePatch = args.Length > 0 && args[0] == "workspace-patch";
 var partitionRebuild = args.Length > 0 && args[0] == "partition-rebuild";
 var superPrepare = args.Length > 0 && args[0] == "super-prepare";
@@ -41,7 +44,10 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = workspacePatch || partitionRebuild || superPrepare ? args.Length == 4
+var valid = portPipeline ? args.Length == 4
+    : vintfCompare ? args.Length >= 3
+    : elfResolve ? args.Length >= 3 && long.TryParse(args[1],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+    : workspacePatch || partitionRebuild || superPrepare ? args.Length == 4
     : portExecute ? args.Length == 8
     : textPatch ? args.Length == 4
     : metadataExport ? args.Length == 4
@@ -111,6 +117,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare workspace-patch WORKSPACE RECIPE.json OUTPUT_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare partition-rebuild WORKSPACE RECIPE.json OUTPUT_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare super-prepare RAW_SUPER.img RECIPE.json OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare port-pipeline RAW_SUPER.img RECIPE.json OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare vintf-compare MATRIX.xml MANIFEST.xml [...]");
+    Console.Error.WriteLine("       RomForge.SuperCompare elf-resolve MAX_SCAN_BYTES WORKSPACE [...]");
     return 2;
 }
 
@@ -123,6 +132,26 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (portPipeline || vintfCompare || elfResolve)
+    {
+        object report;
+        if(portPipeline)
+            report=await PortPipelineExecutor.RunAsync(args[1],args[3],PortPipelineRecipe.ReadFile(args[2]),cancellation.Token);
+        else if(vintfCompare)
+        {
+            using var matrixInput=File.OpenRead(args[1]);
+            var matrix=VintfInventory.Read(matrixInput);
+            var providers=new List<VintfDocument>();
+            foreach(var name in args.Skip(2))
+            {
+                using var manifestInput=File.OpenRead(name);providers.Add(VintfInventory.Read(manifestInput));
+            }
+            report=VintfCompatibility.Compare(matrix,providers);
+        }
+        else report=ElfDependencyResolver.Scan(args.Skip(2).ToArray(),long.Parse(args[1],CultureInfo.InvariantCulture),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (workspacePatch || partitionRebuild || superPrepare)
     {
         object report;
