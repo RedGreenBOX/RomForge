@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "workspaces": [
+    {
+      "partition": "system",
+      "role": "framework",
+      "workspace": "D:\\ROM\\system-workspace",
+      "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "partition": "vendor",
+      "role": "device",
+      "workspace": "D:\\ROM\\vendor-workspace",
+      "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "maxElfBytes": 8589934592,
+  "maxEvidenceBytes": 536870912,
+  "kernelConfigFile": null,
+  "kernelConfigSha256": null,
+  "expectedKernelRelease": null
+}

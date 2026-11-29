@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var compatibility = args.Length > 0 && args[0] == "firmware-compat";
 var onyxAdapt = args.Length > 0 && args[0] == "onyx-prepare";
 var firmwarePipeline = args.Length > 0 && args[0] == "firmware-pipeline";
 var avbSign = args.Length > 0 && args[0] == "avb-sign";
@@ -58,7 +59,8 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = onyxAdapt ? args.Length == 3
+var valid = compatibility ? args.Length == 3
+    : onyxAdapt ? args.Length == 3
     : firmwarePipeline ? args.Length == 4
     : avbSign ? args.Length == 5
     : avbKey ? args.Length == 2
@@ -162,6 +164,7 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare avb-key-digest KEY.pem");
     Console.Error.WriteLine("       RomForge.SuperCompare firmware-pipeline RECIPE.json PRIVATE.pem OUTPUT_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare onyx-prepare RECIPE.json OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare firmware-compat RECIPE.json REPORT.json");
     return 2;
 }
 
@@ -174,6 +177,15 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if(compatibility)
+    {
+        var result=FirmwareCompatibility.Analyze(CompatibilityRecipe.ReadFile(args[1]),cancellation.Token);
+        string output=Path.GetFullPath(args[2]);
+        using(var file=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            JsonSerializer.Serialize(file,result,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
+        Console.WriteLine(output);
+        return 0;
+    }
     if(onyxAdapt)
     {
         var result=await OnyxAdaptationPlanner.PrepareAsync(OnyxAdaptationRecipe.ReadFile(args[1]),args[2],cancellation.Token);
