@@ -171,7 +171,26 @@ public sealed class Ext4Reader
         if(raw.Length-header<4)throw new InvalidDataException("Truncated xattr header.");
         if(U32(raw,header)==0)return new(entries.AsReadOnly(),external!=0);
         if(U32(raw,header)!=0xea020000)throw new InvalidDataException("Invalid inline xattr magic.");
-        int origin=header+4,pos=origin;
+        return new(ParseXattrs(raw,header+4,header+4),external!=0);
+    }
+    public IReadOnlyList<Ext4Xattr> ReadAllXattrs(uint number)
+    {
+        var inline=ReadInlineXattrs(number);
+        if(!inline.ExternalBlockPresent)return inline.Inline;
+        byte[] inode=RawInode(number);
+        ulong block=U32(inode,104);if(wide)block|=(ulong)U16(inode,118)<<32;
+        byte[] raw=new byte[info.BlockSize];
+        ReadAt(image,checked(block*info.BlockSize),raw,info.FileSystemBytes);
+        if(U32(raw,0)!=0xea020000||U32(raw,4)==0||U32(raw,8)!=1)
+            throw new InvalidDataException("Invalid external xattr header.");
+        var all=inline.Inline.Concat(ParseXattrs(raw,32,0)).ToArray();
+        if(all.Select(x=>(x.NamespaceIndex,x.NameHex)).Distinct().Count()!=all.Length)
+            throw new InvalidDataException("Duplicate inline/external xattr.");
+        return Array.AsReadOnly(all);
+    }
+    private static IReadOnlyList<Ext4Xattr> ParseXattrs(byte[] raw,int pos,int origin)
+    {
+        var entries=new List<Ext4Xattr>();
         var ranges=new List<(int Start,int End)>();
         var names=new HashSet<(byte,string)>();
         while(true)
@@ -198,7 +217,7 @@ public sealed class Ext4Reader
         if(ranges.Any(x=>x.Start<pos))throw new InvalidDataException("Xattr value overlaps entries.");
         var sorted=ranges.OrderBy(x=>x.Start).ToArray();
         for(int i=1;i<sorted.Length;i++)if(sorted[i].Start<sorted[i-1].End)throw new InvalidDataException("Overlapping xattr values.");
-        return new(entries.AsReadOnly(),external!=0);
+        return entries.AsReadOnly();
     }
     public IReadOnlyList<Ext4DirectoryEntry> ListDirectory(uint number=2,CancellationToken token=default)
     {

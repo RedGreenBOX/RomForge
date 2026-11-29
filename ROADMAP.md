@@ -8,13 +8,13 @@ The core smoke tests and standalone SuperCompare CLI are available. Windows dev 
   - The dev CLI can inspect and compare RAW/Sparse Super images and extract selected partitions without external tools.
   - Full OTA subset extraction and bounded ZIP/TAR/TGZ image import are implemented; import checks passed CI. Nested archives, resumable cache and broader payload operations remain open.
 - [ ] 6. EROFS/EXT4 workspace and metadata-preserving roundtrip.
-  - Initial raw EROFS/EXT superblock inspection and EROFS flat inode/directory reader; compressed data and metadata roundtrip remain open. Initial EXT direct-block and leaf-extent reader added; bounded deeper extent trees now implemented; HTree remains open. Unified virtual image reader, symlink data, EXT inline xattr inspection and bounded tree comparison added. Compressed EROFS and external xattrs remain open.
+  - Initial raw EROFS/EXT superblock inspection and EROFS flat inode/directory reader; compressed data and metadata roundtrip remain open. Initial EXT direct-block and leaf-extent reader added; bounded deeper extent trees now implemented; HTree remains open. Unified virtual image reader, symlink data, EXT inline xattr inspection and bounded tree comparison added. EXT external xattr blocks and a bounded raw LZ4 block decoder added; EROFS compressed cluster mapping remains open.
 - [ ] 7. Boot/DTBO, device and ROM profiles, stock firmware inventory.
   - Read-only GKI v3/v4 boot/vendor_boot and DT table v0 inspection added; editing, legacy formats, validation and firmware inventory remain open.
 - [ ] 8. HAL/VINTF, ABI and SELinux compatibility diagnostics.
   - Initial Android Fstab reader and explicit mount-point/filesystem comparison; no automatic edits. Added VINTF manifest inventory, ELF dynamic dependencies and text file_contexts inventory; full compatibility evaluation remains open. Added plain kernel configuration and build.prop inventories.
 - [ ] 9. Declarative Oplus/AOSPA adapters and reviewable patches.
-  - Initial three-source dry-run with build.prop and partition SHA-256 inventories, role-based candidates and permanent export/flash blockers. Automatic build.prop reading from supported raw system images added. No patch application yet.
+  - Initial three-source dry-run with build.prop and partition SHA-256 inventories, role-based candidates and permanent export/flash blockers. Automatic build.prop reading from supported raw system images added. Added isolated file-copy patch engine with mandatory source/result hashes; no filesystem image writes yet.
 - [ ] 10. Rebuild, AVB and dynamic partition validation, installer export.
 - [ ] 11. Physical onyx testing: boot, radio, camera, fingerprint, power and recovery.
 - [ ] 12. More Xiaomi device profiles, MediaTek and legacy formats, release packaging.

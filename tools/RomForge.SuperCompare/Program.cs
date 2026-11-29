@@ -81,13 +81,13 @@ try
         object report;
         if(treeCompare)
         {
-            using var donor=File.OpenRead(args[2]);using var stock=File.OpenRead(args[3]);
+            using var donor=File.OpenRead(args[2]);using var stockImage=File.OpenRead(args[3]);
             long limit=long.Parse(args[4],CultureInfo.InvariantCulture);
             report=ImageTreeComparer.Compare(new VirtualImageReader(first).Inventory(limit,cancellation.Token),
-                new VirtualImageReader(donor).Inventory(limit,cancellation.Token),new VirtualImageReader(stock).Inventory(limit,cancellation.Token));
+                new VirtualImageReader(donor).Inventory(limit,cancellation.Token),new VirtualImageReader(stockImage).Inventory(limit,cancellation.Token));
         }
         else if(imageProps)report=new VirtualImageReader(first).ReadBuildProperties(cancellation.Token);
-        else report=new Ext4Reader(first).ReadInlineXattrs(uint.Parse(args[2],CultureInfo.InvariantCulture));
+        else report=new Ext4Reader(first).ReadAllXattrs(uint.Parse(args[2],CultureInfo.InvariantCulture));
         Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
         return 0;
     }

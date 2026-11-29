@@ -1,0 +1,6 @@
+# Patch and codec primitives
+- Raw LZ4 block decoding with explicit decoded size, maximum output, offset/length checks and overlapping matches. No frames, dictionaries, EROFS cluster mapping or padding rules. LZ4HC encodes the same block format. Not a working compressed EROFS reader yet.
+- FilePatchEngine applies explicit equal-length changes to a separate ordinary output file only; exact expected bytes, source/result SHA-256, bounds, overlap and size checks, cancellation, staged publication. No automatic ROM patches, in-place changes, metadata preservation or signature modifications. API only.
+- EXT external xattr block inspection (single block, no EA_INODE): namespace index and raw name/value; duplicate and bounds checks. No checksum verification or xattr write support.
+- Core CI now builds CLI as well as running smoke tests, preventing the prior stock local-variable compilation regression.
+References: https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md ; https://docs.kernel.org/filesystems/ext4/attributes.html . Synthetic fixtures only.
