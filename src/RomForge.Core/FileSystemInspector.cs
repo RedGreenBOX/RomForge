@@ -22,7 +22,6 @@ public static class FileSystemInspector
             uint block=1u<<h[12];ulong blocks=U32(h,36);ulong root=U16(h,14);
             if((incompat&0x80)!=0)
             {
-                if(h[13]<1)throw new InvalidDataException("Missing EROFS 48-bit extension.");
                 root=U64(h,112);if(root!=0)blocks|=(ulong)U16(h,14)<<32;
                 else root=U16(h,14);
             }

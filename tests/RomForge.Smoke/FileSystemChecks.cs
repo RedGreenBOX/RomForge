@@ -36,6 +36,10 @@ internal static class FileSystemChecks
         var bad=(byte[])img.Clone();W16(bad,8200,11);
         Reject<InvalidDataException>(()=>new ErofsFlatReader(new MemoryStream(bad)).ListDirectory(0));
         W16(img,child,2);Reject<NotSupportedException>(()=>fs.CopyRegularFile(1,new MemoryStream(),3));
-        Console.WriteLine("11 filesystem checks passed");
+        var modern=(byte[])img.Clone();
+        W32(modern,1104,0x80);W64(modern,1136,1);
+        Assert(FileSystemInspector.Read(new MemoryStream(modern)).RootNid==1);
+        Reject<NotSupportedException>(()=>new ErofsFlatReader(new MemoryStream(modern)));
+        Console.WriteLine("13 filesystem checks passed");
     }
 }
