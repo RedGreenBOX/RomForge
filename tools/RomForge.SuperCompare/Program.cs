@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var workspaceExport = args.Length > 0 && args[0] == "workspace-export";
+var workspaceMaterialize = args.Length > 0 && args[0] == "workspace-materialize";
+var fsBuild = args.Length > 0 && args[0] == "fs-build";
 var superResize = args.Length > 0 && args[0] == "super-resize";
 var superRepack = args.Length > 0 && args[0] == "super-repack";
 var avbInspect = args.Length > 0 && args[0] == "avb-inspect";
@@ -30,7 +33,10 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = superResize ? args.Length == 4
+var valid = workspaceExport ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+    : workspaceMaterialize ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+    : fsBuild ? args.Length == 2
+    : superResize ? args.Length == 4
     : superRepack ? args.Length >= 9 && (args.Length-6)%3==0 && IsSlot(args,3) && long.TryParse(args[4],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : avbInspect ? args.Length == 2
     : superBudget ? args.Length >= 4 && IsSlot(args, 2) && ulong.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
@@ -80,6 +86,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare super-budget SUPER.img SLOT RESERVE_BYTES [PARTITION=BYTES ...]");
     Console.Error.WriteLine("       RomForge.SuperCompare super-repack RAW_SUPER.img OUTPUT.img SLOT MAX_BYTES SOURCE_SHA256 PARTITION REPLACEMENT.img SHA256 [...]");
     Console.Error.WriteLine("       RomForge.SuperCompare super-resize RAW_SUPER.img OUTPUT.img RECIPE.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare workspace-export RAW.img OUTPUT_DIR MAX_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare workspace-materialize WORKSPACE OUTPUT_DIR MAX_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare fs-build BUILD.json");
     return 2;
 }
 
@@ -92,6 +101,20 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (workspaceExport || workspaceMaterialize || fsBuild)
+    {
+        object report;
+        if(workspaceExport)
+        {
+            using var image=File.OpenRead(args[1]);
+            report=ImageWorkspace.Export(image,args[2],long.Parse(args[3],CultureInfo.InvariantCulture),cancellation.Token);
+        }
+        else if(workspaceMaterialize)
+            report=ImageWorkspace.Materialize(args[1],args[2],long.Parse(args[3],CultureInfo.InvariantCulture),cancellation.Token);
+        else report=await AndroidFileSystemBuilder.BuildAsync(AndroidFileSystemBuilder.ReadRecipe(args[1]),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (superResize)
     {
         var recipe=SuperBuildRecipe.ReadFile(args[3]);

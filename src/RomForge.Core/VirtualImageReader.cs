@@ -62,6 +62,12 @@ public sealed class VirtualImageReader
         if(node.Type!=0xa000)throw new InvalidDataException("Not a symbolic link.");
         return erofs!=null?erofs.ReadSymbolicLink(node.Id):ext!.ReadSymbolicLink(checked((uint)node.Id),token);
     }
+    public IReadOnlyList<WorkspaceXattr> ReadXattrs(VirtualNode node)
+    {
+        return erofs!=null
+            ? erofs.ReadXattrs(node.Id).Select(x=>new WorkspaceXattr(x.NamespaceIndex,x.NameHex,x.ValueBase64)).ToArray()
+            : ext!.ReadAllXattrs(checked((uint)node.Id)).Select(x=>new WorkspaceXattr(x.NamespaceIndex,x.NameHex,x.ValueBase64)).ToArray();
+    }
     public ImagePropertyEvidence ReadBuildProperties(CancellationToken token=default)
     {
         var found=new List<(string Path,VirtualNode Node)>();

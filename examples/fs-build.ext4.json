@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "format": "ext4",
+  "sourceDirectory": "C:\\RomForge\\tree",
+  "outputImage": "C:\\RomForge\\system.img",
+  "mountPoint": "/system",
+  "fsConfig": "C:\\RomForge\\fs_config",
+  "fileContexts": "C:\\RomForge\\file_contexts",
+  "maxBytes": 4294967296,
+  "compression": "none",
+  "mkfs": {
+    "executable": "C:\\RomForge\\tools\\mke2fs.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "populate": {
+    "executable": "C:\\RomForge\\tools\\e2fsdroid.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

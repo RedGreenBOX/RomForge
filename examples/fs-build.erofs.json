@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "format": "erofs",
+  "sourceDirectory": "C:\\RomForge\\tree",
+  "outputImage": "C:\\RomForge\\system.img",
+  "mountPoint": "/system",
+  "fsConfig": "C:\\RomForge\\fs_config",
+  "fileContexts": "C:\\RomForge\\file_contexts",
+  "maxBytes": 4294967296,
+  "compression": "lz4",
+  "mkfs": {
+    "executable": "C:\\RomForge\\tools\\mkfs.erofs.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "populate": null
+}
