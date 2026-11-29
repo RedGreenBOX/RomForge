@@ -43,6 +43,8 @@ internal static class Operations
             case 7:return WorkspacePatchExecutor.Apply(source,Output(),WorkspacePatchRecipe.ReadFile(Recipe()),token);
             case 8:return await PartitionRebuilder.BuildAsync(source,Output(),PartitionRebuildRecipe.ReadFile(Recipe()),token);
             case 9:return await PortPipelineExecutor.RunAsync(source,Output(),PortPipelineRecipe.ReadFile(Recipe()),token);
+            case 10:return NativeErofsWriter.Build(source,Output(),NativeErofsRecipe.ReadFile(Recipe()),token);
+            case 11:return Ext4LayoutPlanner.PlanWorkspace(source,Budget(),token);
             default:throw new ArgumentException("Выберите операцию.");
         }
     }

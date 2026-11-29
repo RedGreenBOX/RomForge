@@ -4,15 +4,15 @@ using System.Text;
 namespace RomForge.Core;
 
 public sealed record NativeErofsRecipe(int SchemaVersion,string ManifestSha256,long MaxImageBytes,
-    long MaxContentBytes,long TimestampSeconds)
+    long MaxContentBytes,long TimestampSeconds,string Compression="none")
 {
     public static NativeErofsRecipe ReadFile(string path)=>RecipeJson.Read<NativeErofsRecipe>(path);
 }
 public sealed record NativeErofsResult(string Output,long Bytes,string Sha256,int Entries,int Inodes,
     string Status,bool ObservedMatch,bool MetadataRoundtripVerified,bool FlashEnabled);
 
-/// <summary>Experimental 4KiB uncompressed single-device EROFS writer directly from a v1 EROFS ledger.
-/// No host materialization, external process, compression, AVB or device operations.</summary>
+/// <summary>Experimental 4KiB single-device EROFS writer directly from a v1 EROFS ledger.
+/// No host materialization, external process, AVB or device operations.</summary>
 public static class NativeErofsWriter
 {
     private const int Block=4096;
@@ -25,11 +25,14 @@ public static class NativeErofsWriter
         internal List<DirectoryItem>? Children;
         internal ulong Nid,Size;
         internal uint Start,Links,Number;
+        internal List<CompressionRun>? Runs;
+        internal int IndexBytes;
     }
+    private sealed record CompressionRun(int Bytes,bool Compressed);
     private sealed record DirectoryItem(byte[] Name,InodePlan Inode);
     public static NativeErofsResult Build(string workspace,string output,NativeErofsRecipe recipe,CancellationToken token=default)
     {
-        if(recipe.SchemaVersion!=1||recipe.MaxImageBytes<Block*3||recipe.MaxContentBytes<0||recipe.TimestampSeconds<0)
+        if(recipe.SchemaVersion!=1||recipe.MaxImageBytes<Block*3||recipe.MaxContentBytes<0||recipe.TimestampSeconds<0||recipe.Compression is not ("none" or "lz4"))
             throw new InvalidDataException("Invalid native EROFS recipe.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
         string manifestFile=Path.Combine(workspace,"workspace.json");
@@ -123,20 +126,40 @@ public static class NativeErofsWriter
         }
         // Superblock in block zero. Place each extended inode plus inline xattrs
         // in a 32-byte slot sequence, never spanning a metadata block.
+        long indexBudget=0;
+        if(recipe.Compression=="lz4")
+        {
+            foreach(var plan in plans.Where(p=>p.Entry.Node.Type==0x8000&&p.Size>=4*Block))
+            {
+                token.ThrowIfCancellationRequested();
+                ulong count=Align(plan.Size,Block)/Block;
+                if(count>1_000_000)continue; // explicit flat fallback for very large files
+                var runs=PlanCompression(workspace,plan.Entry,token);
+                ulong blocks=(ulong)runs.Count;
+                int extra=checked((int)(Align((ulong)(64+plan.Xattrs.Length),8)-(ulong)(64+plan.Xattrs.Length)+16+count*8));
+                // Save more physical bytes than the additional index data plus a metadata block.
+                if((count-blocks)*Block>(ulong)extra+Block)
+                {
+                    indexBudget=checked(indexBudget+extra);
+                    if(indexBudget>64L*1024*1024)throw new InvalidDataException("Compressed index budget exceeded.");
+                    plan.Runs=runs;plan.IndexBytes=extra;
+                }
+            }
+        }
         ulong meta=0;
         foreach(var plan in plans)
         {
             int bytes=64+plan.Xattrs.Length;
             if(bytes>Block)throw new NotSupportedException("Inline xattrs exceed one metadata block.");
             if(meta%Block+(uint)bytes>Block)meta=Align(meta,Block);
-            plan.Nid=meta/32;meta=Align(checked(meta+(uint)bytes),32);
+            plan.Nid=meta/32;meta=Align(checked(meta+(uint)bytes+(uint)plan.IndexBytes),32);
         }
         ulong next=1+Align(meta,Block)/Block;
         foreach(var plan in plans)
         {
             if(plan.Size==0){plan.Start=uint.MaxValue;continue;}
             if(next>=uint.MaxValue)throw new InvalidDataException("32-bit EROFS block address exceeded.");
-            plan.Start=(uint)next;next=checked(next+Align(plan.Size,Block)/Block);
+            plan.Start=(uint)next;next=checked(next+(plan.Runs!=null?(ulong)plan.Runs.Count:Align(plan.Size,Block)/Block));
         }
         if(next>uint.MaxValue||next>(ulong)recipe.MaxImageBytes/Block)
             throw new InvalidDataException("Native image exceeds limit.");
@@ -150,18 +173,20 @@ public static class NativeErofsWriter
                 byte[] sb=new byte[128];W32(sb,0,0xe0f5e1e2);sb[12]=12;
                 W16(sb,14,checked((ushort)root.Nid));W64(sb,16,(ulong)plans.Count);
                 W64(sb,24,(ulong)recipe.TimestampSeconds);W32(sb,36,(uint)next);W32(sb,40,1);
+                if(plans.Any(p=>p.Runs!=null))W32(sb,80,1); // zero-padded LZ4
                 Convert.FromHexString(manifestSha).AsSpan(0,16).CopyTo(sb.AsSpan(48));
                 "RomForge"u8.CopyTo(sb.AsSpan(64));f.Position=1024;f.Write(sb);
                 foreach(var plan in plans)
                 {
                     token.ThrowIfCancellationRequested();
                     var node=plan.Entry.Node;byte[] inode=new byte[64];
-                    W16(inode,0,1); // extended inode, FLAT_PLAIN layout
+                    W16(inode,0,plan.Runs!=null?(ushort)3:(ushort)1); // extended, FULL compressed or FLAT_PLAIN
                     W16(inode,2,plan.Xattrs.Length==0?(ushort)0:checked((ushort)(1+(plan.Xattrs.Length-12)/4)));
-                    W16(inode,4,node.Mode);W64(inode,8,plan.Size);W32(inode,16,plan.Start);
+                    W16(inode,4,node.Mode);W64(inode,8,plan.Size);W32(inode,16,plan.Runs!=null?(uint)plan.Runs.Count:plan.Start);
                     W32(inode,20,plan.Number);W32(inode,24,node.Uid);W32(inode,28,node.Gid);
                     W64(inode,32,(ulong)recipe.TimestampSeconds);W32(inode,44,plan.Links);
                     f.Position=checked(Block+(long)plan.Nid*32);f.Write(inode);f.Write(plan.Xattrs);
+                    if(plan.Runs!=null)WriteIndexes(f,plan);
                     if(plan.Children!=null)
                     {
                         f.Position=(long)plan.Start*Block;WriteDirectory(f,plan.Children,token);
@@ -174,7 +199,8 @@ public static class NativeErofsWriter
                     {
                         if(plan.Size!=0)f.Position=(long)plan.Start*Block;
                         for(int i=0;i<plan.Aliases.Count;i++)
-                            CopyBlob(workspace,plan.Aliases[i],i==0?f:Stream.Null,token);
+                            if(i==0&&plan.Runs!=null)WriteCompressed(workspace,plan,f,token);
+                            else CopyBlob(workspace,plan.Aliases[i],i==0?f:Stream.Null,token);
                     }
                 }
                 f.Flush(true);
@@ -207,6 +233,72 @@ public static class NativeErofsWriter
             return new(output,length,sha,byPath.Count,plans.Count,"EXPERIMENTAL_NATIVE_EROFS",true,false,false);
         }
         finally{if(created)File.Delete(stage);}
+    }
+    private static List<CompressionRun> PlanCompression(string workspace,WorkspaceEntry entry,CancellationToken token)
+    {
+        string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
+        using var input=File.OpenRead(path);
+        if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var runs=new List<CompressionRun>();byte[] bytes=new byte[4*Block];
+        long left=input.Length;
+        while(left>0)
+        {
+            token.ThrowIfCancellationRequested();
+            int n=(int)Math.Min(left,bytes.Length);input.ReadExactly(bytes.AsSpan(0,n));hash.AppendData(bytes,0,n);
+            if(n==bytes.Length&&Lz4BlockEncoder.Encode(bytes,token).Length<=Block)
+                runs.Add(new(n,true));
+            else for(int i=0;i<n;i+=Block)runs.Add(new(Math.Min(Block,n-i),false));
+            left-=n;
+        }
+        if(input.ReadByte()!=-1||Convert.ToHexStringLower(hash.GetHashAndReset())!=SuperBuildRecipe.Digest(entry.Sha256))
+            throw new InvalidDataException("Blob hash mismatch during compression planning.");
+        return runs;
+    }
+    private static void WriteIndexes(Stream output,InodePlan plan)
+    {
+        // Map header at aligned end of inode/xattrs, plus eight reserved bytes.
+        output.Position=checked((long)Align((ulong)output.Position,8));
+        output.Write(new byte[16]);
+        uint physical=plan.Start;byte[] row=new byte[8];
+        foreach(var run in plan.Runs!)
+        {
+            Array.Clear(row);W16(row,0,run.Compressed?(ushort)1:(ushort)0);W32(row,4,physical++);
+            output.Write(row);
+            if(run.Compressed)
+            {
+                int count=run.Bytes/Block;
+                for(int j=1;j<count;j++)
+                {
+                    Array.Clear(row);W16(row,0,2);W16(row,4,(ushort)j);W16(row,6,(ushort)(count-j));
+                    output.Write(row);
+                }
+            }
+        }
+    }
+    private static void WriteCompressed(string workspace,InodePlan plan,Stream output,CancellationToken token)
+    {
+        var entry=plan.Entry;
+        string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
+        using var input=File.OpenRead(path);
+        if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] bytes=new byte[4*Block];byte[] physical=new byte[Block];
+        foreach(var run in plan.Runs!)
+        {
+            token.ThrowIfCancellationRequested();input.ReadExactly(bytes.AsSpan(0,run.Bytes));hash.AppendData(bytes,0,run.Bytes);
+            Array.Clear(physical);
+            if(run.Compressed)
+            {
+                byte[] encoded=Lz4BlockEncoder.Encode(bytes.AsSpan(0,run.Bytes),token);
+                if(encoded.Length>Block||encoded[0]==0)throw new InvalidDataException("Compression plan changed.");
+                encoded.CopyTo(physical,Block-encoded.Length);
+            }
+            else bytes.AsSpan(0,run.Bytes).CopyTo(physical);
+            output.Write(physical);
+        }
+        if(input.ReadByte()!=-1||Convert.ToHexStringLower(hash.GetHashAndReset())!=SuperBuildRecipe.Digest(entry.Sha256))
+            throw new InvalidDataException("Blob hash mismatch during compressed write.");
     }
     private static void ValidatePath(string path)
     {

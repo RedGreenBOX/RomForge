@@ -29,6 +29,8 @@
                     <ComboBoxItem Content="Патч рабочей области"/>
                     <ComboBoxItem Content="Пересборка раздела"/>
                     <ComboBoxItem Content="Port Pipeline"/>
+                    <ComboBoxItem Content="Нативная сборка EROFS"/>
+                    <ComboBoxItem Content="План структуры EXT4"/>
                 </ComboBox>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -41,7 +43,7 @@
                     <TextBox x:Name="Recipe" Header="JSON-рецепт (для операций сборки и патчей)"/>
                     <Button Grid.Column="1" VerticalAlignment="Bottom" Content="Обзор…" Click="PickRecipe"/>
                 </Grid>
-                <TextBox x:Name="Destination" Header="Новая выходная папка (для операций записи)"/>
+                <TextBox x:Name="Destination" Header="Новый путь результата (папка или IMG для нативной сборки)"/>
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <TextBox x:Name="Budget" Header="Лимит вывода, ГиБ" Text="32"/>

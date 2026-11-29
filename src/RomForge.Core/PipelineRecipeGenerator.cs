@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 namespace RomForge.Core;
 
 public sealed record PipelineJobDraft(string Partition,string Workspace,string Format,string MountPoint,long MaxContentBytes,
-    long MaxImageBytes,string Compression,string? PatchFile);
+    long MaxImageBytes,string Compression,string? PatchFile,string Backend="external",long TimestampSeconds=0);
 public sealed record PipelineDraft(string SourceSuper,uint Slot,long MaxSuperBytes,ulong ReserveBytes,long MaxTotalContentBytes,
     IReadOnlyList<PipelineJobDraft> Jobs);
 public sealed record PipelineRecipePreview(PortPipelineRecipe Recipe,SuperBudgetReport MaximumSizeBudget,IReadOnlyList<string> Notes);
@@ -37,7 +37,8 @@ public static class PipelineRecipeGenerator
             token.ThrowIfCancellationRequested();
             if(!Regex.IsMatch(job.Partition,@"\A(?:system|system_ext|product|vendor|odm|vendor_dlkm|odm_dlkm|system_dlkm|my_[a-z0-9_]+)(?:_[ab])?\z",RegexOptions.CultureInvariant)||
                 !names.Add(job.Partition)||!metadata.Partitions.Any(p=>p.Name==job.Partition)||!Path.IsPathFullyQualified(job.Workspace)||
-                job.Format is not ("ext4" or "erofs")||job.MountPoint.Length is <2 or >65||job.MountPoint[0]!='/'||
+                job.Format is not ("ext4" or "erofs")||job.Backend is not ("external" or "native-erofs")||
+                (job.Backend=="native-erofs"&&(job.Format!="erofs"||job.Compression=="lz4hc"||job.TimestampSeconds<0))||job.MountPoint.Length is <2 or >65||job.MountPoint[0]!='/'||
                 !job.MountPoint[1..].All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||
                 job.MaxContentBytes<0||job.MaxContentBytes>draft.MaxTotalContentBytes-total||
                 job.MaxImageBytes<4096||job.MaxImageBytes%4096!=0||job.MaxImageBytes>draft.MaxSuperBytes||
@@ -47,15 +48,25 @@ public static class PipelineRecipeGenerator
             string workspace=Path.GetFullPath(job.Workspace),manifestFile=Path.Combine(workspace,"workspace.json");
             string sha=PipelinePaths.Hash(manifestFile,token);var manifest=ImageWorkspace.ReadManifest(workspace);
             if(!manifest.TraversalComplete||manifest.ContentBytes>job.MaxContentBytes||
-                manifest.Entries.Any(e=>e.Node.Type is not (0x4000 or 0x8000)||
-                    (e.Node.Type==0x8000?e.ContentStatus!="exported":e.ContentStatus!="directory")||e.XattrStatus!="read"))
-                throw new InvalidDataException("Workspace is not eligible for current rebuild backend: "+job.Partition);
-            if(manifest.Entries.Select(e=>e.Node.Id).Distinct().Count()!=manifest.Entries.Count)
-                throw new InvalidDataException("Current rebuild backend cannot restore hardlinks.");
-            var metadataAssessment=AndroidMetadataExporter.Assess(manifest,job.MountPoint,token);
-            if(!metadataAssessment.Representable)
-                throw new InvalidDataException("Metadata not representable for "+job.Partition+": "+
-                    string.Join("; ",metadataAssessment.Issues.Take(8).Select(x=>x.Path+" "+x.Code)));
+                manifest.Entries.Any(e=>e.XattrStatus!="read"||e.Xattrs==null))
+                throw new InvalidDataException("Incomplete or over-budget workspace: "+job.Partition);
+            if(job.Backend=="native-erofs")
+            {
+                if(manifest.Format!="EROFS"||manifest.Entries.Any(e=>e.Node.Type switch
+                    {0x4000=>e.ContentStatus!="directory",0x8000=>e.ContentStatus!="exported",0xa000=>e.ContentStatus!="link-recorded",_=>true}))
+                    throw new NotSupportedException("Native backend needs complete EROFS ledger with regular files/directories/links.");
+            }
+            else
+            {
+                if(manifest.Entries.Any(e=>e.Node.Type is not (0x4000 or 0x8000)||
+                    (e.Node.Type==0x8000?e.ContentStatus!="exported":e.ContentStatus!="directory"))||
+                    manifest.Entries.Select(e=>e.Node.Id).Distinct().Count()!=manifest.Entries.Count)
+                    throw new NotSupportedException("External backend cannot restore links or incomplete content.");
+                var metadataAssessment=AndroidMetadataExporter.Assess(manifest,job.MountPoint,token);
+                if(!metadataAssessment.Representable)
+                    throw new InvalidDataException("Metadata not representable for "+job.Partition+": "+
+                        string.Join("; ",metadataAssessment.Issues.Take(8).Select(x=>x.Path+" "+x.Code)));
+            }
             WorkspacePatchRecipe? patch=null;
             if(!string.IsNullOrWhiteSpace(job.PatchFile))
             {
@@ -66,8 +77,8 @@ public static class PipelineRecipeGenerator
                     throw new InvalidDataException("Patch recipe does not match workspace or budget.");
             }
             var rebuild=new PartitionRebuildRecipe(1,job.Partition,sha,job.Format,job.MountPoint,job.MaxContentBytes,
-                job.MaxImageBytes,job.Compression,Tool(job.Format=="erofs"?"mkfs.erofs":"mke2fs"),
-                job.Format=="ext4"?Tool("e2fsdroid"):null);
+                job.MaxImageBytes,job.Compression,job.Backend=="native-erofs"?null:Tool(job.Format=="erofs"?"mkfs.erofs":"mke2fs"),
+                job.Format=="ext4"?Tool("e2fsdroid"):null,job.Backend,job.TimestampSeconds);
             if(PipelinePaths.Hash(manifestFile,token)!=sha)throw new InvalidDataException("Workspace manifest changed.");
             jobs.Add(new(job.Partition,workspace,patch,rebuild));sizes.Add(job.Partition,(ulong)job.MaxImageBytes);
         }
