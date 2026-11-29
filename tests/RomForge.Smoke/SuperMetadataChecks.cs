@@ -4,7 +4,7 @@ using RomForge.Core;
 
 internal static class SuperMetadataChecks
 {
-    public static void Run()
+    public static async Task Run()
     {
         var image = CreateImage();
         using var stream = new MemoryStream(image);
@@ -16,6 +16,24 @@ internal static class SuperMetadataChecks
             partition is not { Name: "system_a", Group: "test", SizeBytes: 4096 } ||
             partition.Extents.Single().TargetSector != 40)
             throw new Exception("Super metadata fields do not match the fixture.");
+
+        image[40 * 512] = 0x5a;
+        image[41 * 512 + 511] = 0xa5;
+        var mixed = partition with
+        {
+            SizeBytes = 1536,
+            Extents = [new(1, 0, 40, 0), new(1, 1, 0, 0), new(1, 0, 41, 0)]
+        };
+        using var output = new MemoryStream();
+        await SuperPartitionExtractor.CopyAsync(stream, mixed, output);
+        var expected = new byte[1536];
+        expected[0] = 0x5a;
+        expected[^1] = 0xa5;
+        if (!output.ToArray().AsSpan().SequenceEqual(expected))
+            throw new Exception("Linear and zero extents were copied incorrectly.");
+
+        await RejectCopy(stream, mixed with { SizeBytes = 512, Extents = [new(1, 0, 64, 0)] });
+        await RejectCopy(stream, mixed with { SizeBytes = 1024, Extents = [new(1, 0, 40, 0), new(1, 0, 41, 1)] });
 
         image[13312 + 256] ^= 1;
         if (!SuperMetadataReader.Read(stream, 1).BackupUsed)
@@ -29,6 +47,19 @@ internal static class SuperMetadataChecks
             return;
         }
         throw new Exception("Two corrupt metadata copies were accepted.");
+    }
+
+    private static async Task RejectCopy(Stream source, SuperPartition partition)
+    {
+        using var output = new MemoryStream();
+        try { await SuperPartitionExtractor.CopyAsync(source, partition, output); }
+        catch (Exception error) when (error is InvalidDataException or NotSupportedException)
+        {
+            if (output.Length == 0)
+                return;
+            throw new Exception("Invalid extents produced partial output.", error);
+        }
+        throw new Exception("Invalid extents were accepted.");
     }
 
     private static byte[] CreateImage()
