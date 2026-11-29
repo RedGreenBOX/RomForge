@@ -1,5 +1,17 @@
 # Compare stock and rebuilt super images
 
+## Windows dev build
+
+Extract `RomForge-dev.zip` and use the folder for your Windows architecture,
+`win-x64` or `win-arm64`. The executable includes its .NET runtime. Supply an
+external folder containing AOSP `lpdump.exe` (or `lpdumps.exe`) and `lpunpack.exe`.
+
+```powershell
+.\win-x64\RomForge.SuperCompare.exe stock\super.img rebuilt\super.img C:\partition-tools report.json 0
+```
+
+## Build from source
+
 Use the comparator for the initial onyx stock round trip. Pass the original
 `super.img`, the rebuilt image and the directory with trusted AOSP
 `lpdump` (or `lpdumps`) and `lpunpack` executables. The command requires
