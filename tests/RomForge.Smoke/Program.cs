@@ -48,5 +48,6 @@ finally { File.Delete(path); }
 FormatChecks.Run();
 SparseWriterChecks.Run();
 await SuperMetadataChecks.Run();
+PayloadExtractionChecks.Run();
 Console.WriteLine("Smoke and format checks passed");
 

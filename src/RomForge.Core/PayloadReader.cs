@@ -3,7 +3,7 @@ using System.Text;
 namespace RomForge.Core;
 
 public sealed record PayloadInventory(ulong Version, uint MinorVersion, uint BlockSize, long DataOffset, bool PartialUpdate, IReadOnlyList<string> Partitions);
-public static class PayloadReader
+public static partial class PayloadReader
 {
     // Inventory only: no signature verification or installation operations applied.
     public static PayloadInventory Read(Stream input,int maxManifestBytes=64*1024*1024)
