@@ -4,6 +4,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var ramdiskInspect = args.Length > 0 && args[0] == "ramdisk-inspect";
+var ramdiskRepack = args.Length > 0 && args[0] == "ramdisk-repack";
+var bootRepack = args.Length > 0 && args[0] == "boot-repack";
+var bootExtract = args.Length > 0 && args[0] == "boot-extract";
 var portPipeline = args.Length > 0 && args[0] == "port-pipeline";
 var vintfCompare = args.Length > 0 && args[0] == "vintf-compare";
 var elfResolve = args.Length > 0 && args[0] == "elf-resolve";
@@ -44,7 +48,11 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = portPipeline ? args.Length == 4
+var valid = ramdiskInspect ? args.Length == 3 && int.TryParse(args[2],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+    : ramdiskRepack ? args.Length == 4
+    : bootRepack ? args.Length == 5
+    : bootExtract ? args.Length == 5 && long.TryParse(args[4],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+    : portPipeline ? args.Length == 4
     : vintfCompare ? args.Length >= 3
     : elfResolve ? args.Length >= 3 && long.TryParse(args[1],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : workspacePatch || partitionRebuild || superPrepare ? args.Length == 4
@@ -120,6 +128,10 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare port-pipeline RAW_SUPER.img RECIPE.json OUTPUT_DIR");
     Console.Error.WriteLine("       RomForge.SuperCompare vintf-compare MATRIX.xml MANIFEST.xml [...]");
     Console.Error.WriteLine("       RomForge.SuperCompare elf-resolve MAX_SCAN_BYTES WORKSPACE [...]");
+    Console.Error.WriteLine("       RomForge.SuperCompare ramdisk-inspect RAMDISK MAX_DECODED_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare ramdisk-repack RAMDISK OUTPUT RECIPE.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare boot-extract BOOT.img SECTION OUTPUT MAX_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare boot-repack BOOT.img RAMDISK OUTPUT.img RECIPE.json");
     return 2;
 }
 
@@ -132,6 +144,19 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (ramdiskInspect || ramdiskRepack || bootRepack || bootExtract)
+    {
+        object report;
+        if(ramdiskInspect)
+            report=RamdiskEngine.Inspect(args[1],int.Parse(args[2],CultureInfo.InvariantCulture),cancellation.Token);
+        else if(ramdiskRepack)
+            report=RamdiskEngine.Repack(args[1],args[2],RamdiskEditRecipe.ReadFile(args[3]),cancellation.Token);
+        else if(bootExtract)
+            report=BootRepacker.Extract(args[1],args[2],args[3],long.Parse(args[4],CultureInfo.InvariantCulture),cancellation.Token);
+        else report=BootRepacker.Repack(args[1],args[2],args[3],BootRepackRecipe.ReadFile(args[4]),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (portPipeline || vintfCompare || elfResolve)
     {
         object report;
