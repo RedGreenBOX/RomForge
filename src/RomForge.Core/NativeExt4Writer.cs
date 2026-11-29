@@ -17,6 +17,7 @@ public static class NativeExt4Writer
     private const int Block=4096,InodeBytes=256;
     private static readonly UTF8Encoding Utf8=new(false,true);
     private sealed record Run(uint Start,uint Count);
+    private sealed record TreeBlock(uint Physical,uint Logical,int Depth,byte[] Bytes);
     private sealed record DirItem(byte[] Name,NodePlan Node);
     private sealed class NodePlan
     {
@@ -26,6 +27,9 @@ public static class NativeExt4Writer
         internal List<DirItem>? Children;
         internal List<Run> Runs=new();
         internal byte[]? Link;
+        internal byte[]? InlineAttrs;
+        internal byte[]? ExtentRoot;
+        internal List<TreeBlock> ExtentBlocks=new();
         internal uint Number,AttrBlock,Links;
         internal ulong Size;
         internal bool FastLink=>Link is {Length:<60};
@@ -134,7 +138,7 @@ public static class NativeExt4Writer
                 uint start=checked((uint)(g.Plan.DataStart+g.UsedData));
                 for(uint i=0;i<take;i++)Bit(g.Blocks,checked((uint)(start-g.Plan.FirstBlock)+i));
                 g.UsedData+=take;count-=take;result.Add(new(start,take));
-                if(result.Count>4)throw new NotSupportedException("File requires external extent tree; native subset permits four extents.");
+                if(result.Count>65536)throw new NotSupportedException("Extent allocation limit exceeded.");
             }
             return result;
         }
@@ -158,7 +162,13 @@ public static class NativeExt4Writer
             else p.Links=(uint)p.Aliases.Count;
             if(p.Links>65000)throw new NotSupportedException("Link count outside supported range.");
             if(!p.FastLink)p.Runs=Allocate(Ceil(p.Size,Block));
-            if(p.Attrs.Length!=0)p.AttrBlock=Allocate(1)[0].Start;
+            if(p.Link==null)
+                p.ExtentRoot=BuildExtentTree(p,()=>Allocate(1)[0].Start,token);
+            if(p.Attrs.Length!=0)
+            {
+                p.InlineAttrs=TryInlineAttrs(p.Attrs);
+                if(p.InlineAttrs==null)p.AttrBlock=Allocate(1)[0].Start;
+            }
         }
         ulong free=groups.Aggregate(0ul,(sum,g)=>sum+g.Plan.DataCapacity-g.UsedData);
         string stage=output+"."+Guid.NewGuid().ToString("N")+".partial";bool created=false;
@@ -200,7 +210,7 @@ public static class NativeExt4Writer
                     var n=p.Entry.Node;byte[] inode=new byte[InodeBytes];
                     W16(inode,0,n.Mode);W16(inode,2,(ushort)n.Uid);W32(inode,4,(uint)p.Size);
                     W32(inode,8,stamp);W32(inode,12,stamp);W32(inode,16,stamp);W16(inode,24,(ushort)n.Gid);W16(inode,26,(ushort)p.Links);
-                    ulong sectors=(p.Runs.Aggregate(0ul,(sum,r)=>sum+r.Count)+(p.AttrBlock==0?0ul:1ul))*8;
+                    ulong sectors=(p.Runs.Aggregate(0ul,(sum,r)=>sum+r.Count)+(ulong)p.ExtentBlocks.Count+(p.AttrBlock==0?0ul:1ul))*8;
                     if(sectors>uint.MaxValue)throw new NotSupportedException("32-bit i_blocks capacity exceeded.");
                     W32(inode,28,(uint)sectors);W32(inode,104,p.AttrBlock);W32(inode,108,(uint)(p.Size>>32));
                     W16(inode,120,(ushort)(n.Uid>>16));W16(inode,122,(ushort)(n.Gid>>16));W16(inode,128,32);W32(inode,144,stamp);
@@ -212,13 +222,14 @@ public static class NativeExt4Writer
                     }
                     else
                     {
-                        W32(inode,32,0x80000);W16(inode,40,0xf30a);W16(inode,42,(ushort)p.Runs.Count);W16(inode,44,4);
-                        uint logical=0;int j=52;
-                        foreach(var run in p.Runs)
-                        {
-                            W32(inode,j,logical);W16(inode,j+4,(ushort)run.Count);W32(inode,j+8,run.Start);
-                            logical=checked(logical+run.Count);j+=12;
-                        }
+                        W32(inode,32,0x80000);
+                        p.ExtentRoot!.CopyTo(inode,40);
+                    }
+                    if(p.InlineAttrs!=null)p.InlineAttrs.CopyTo(inode,160);
+                    foreach(var block in p.ExtentBlocks)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        f.Position=(long)block.Physical*Block;f.Write(block.Bytes);
                     }
                     var g=groups[(p.Number-1)/ipg];
                     f.Position=checked((long)g.Plan.InodeTable*Block+(long)((p.Number-1)%ipg)*InodeBytes);f.Write(inode);
@@ -262,6 +273,86 @@ public static class NativeExt4Writer
             return new(output,recipe.ImageBytes,sha,byPath.Count,nodes.Count,groups.Length,free,"EXPERIMENTAL_NATIVE_EXT4",true,false,false);
         }
         finally{if(created)File.Delete(stage);}
+    }
+    private static byte[] BuildExtentTree(NodePlan p,Func<uint> allocate,CancellationToken token)
+    {
+        const int capacity=(Block-12)/12;
+        byte[] Header(int bytes,int count,int depth)
+        {
+            var node=new byte[bytes];
+            W16(node,0,0xf30a);W16(node,2,checked((ushort)count));
+            W16(node,4,(ushort)((bytes-12)/12));W16(node,6,(ushort)depth);
+            return node;
+        }
+        uint logical=0;
+        byte[] Leaf(int offset,int count,int bytes)
+        {
+            byte[] leaf=Header(bytes,count,0);
+            for(int i=0;i<count;i++)
+            {
+                var r=p.Runs[offset+i];int at=12+i*12;
+                W32(leaf,at,logical);W16(leaf,at+4,checked((ushort)r.Count));W32(leaf,at+8,r.Start);
+                logical=checked(logical+r.Count);
+            }
+            return leaf;
+        }
+        byte[] Index(IReadOnlyList<TreeBlock> children,int offset,int count,int bytes,int depth)
+        {
+            byte[] node=Header(bytes,count,depth);
+            for(int i=0;i<count;i++)
+            {
+                var child=children[offset+i];int at=12+i*12;
+                if(child.Depth!=depth-1)throw new InvalidDataException("Extent child depth mismatch.");
+                W32(node,at,child.Logical);W32(node,at+4,child.Physical);
+            }
+            return node;
+        }
+        if(p.Runs.Count<=4)return Leaf(0,p.Runs.Count,60);
+        var level=new List<TreeBlock>();
+        for(int offset=0;offset<p.Runs.Count;offset+=capacity)
+        {
+            token.ThrowIfCancellationRequested();uint first=logical;
+            byte[] bytes=Leaf(offset,Math.Min(capacity,p.Runs.Count-offset),Block);
+            var leaf=new TreeBlock(allocate(),first,0,bytes);p.ExtentBlocks.Add(leaf);level.Add(leaf);
+        }
+        int depth=1;
+        while(level.Count>4)
+        {
+            if(depth>=5)throw new NotSupportedException("Extent tree depth limit exceeded.");
+            var next=new List<TreeBlock>();
+            for(int i=0;i<level.Count;i+=capacity)
+            {
+                token.ThrowIfCancellationRequested();
+                var node=new TreeBlock(allocate(),level[i].Logical,depth,Index(level,i,Math.Min(capacity,level.Count-i),Block,depth));
+                p.ExtentBlocks.Add(node);next.Add(node);
+            }
+            level=next;depth++;
+        }
+        return Index(level,0,level.Count,60,depth);
+    }
+    // Translate the already validated canonical external xattr block into an
+    // inode body when the whole attribute set fits. Never truncate attributes.
+    private static byte[]? TryInlineAttrs(byte[] external)
+    {
+        const int length=InodeBytes-160;
+        byte[] result=new byte[length];W32(result,0,0xea020000);
+        int source=32,pos=4,end=length;
+        while(BinaryPrimitives.ReadUInt32LittleEndian(external.AsSpan(source))!=0)
+        {
+            int name=external[source];
+            int entry=(16+name+3)&~3;
+            int value=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(external.AsSpan(source+8)));
+            int valueOffset=BinaryPrimitives.ReadUInt16LittleEndian(external.AsSpan(source+2));
+            int padded=(value+3)&~3;
+            end-=padded;
+            if(end<pos+entry+4)return null;
+            external.AsSpan(source,entry).CopyTo(result.AsSpan(pos));
+            W16(result,pos+2,value==0?(ushort)0:checked((ushort)(end-4)));
+            W32(result,pos+12,0); // inode-body xattr hashes are zero
+            if(value!=0)external.AsSpan(valueOffset,value).CopyTo(result.AsSpan(end));
+            source+=entry;pos+=entry;
+        }
+        return result;
     }
     private static void ValidatePath(string p)
     {

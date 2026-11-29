@@ -14,7 +14,8 @@ public sealed class Ext4Reader
     private readonly FileSystemInfo info;
     private readonly uint perGroup, inodeSize, descSize;
     private readonly ulong descriptorStart;
-    private readonly bool wide,hasType;
+    private readonly bool wide,hasType,metadataCsum;
+    private readonly uint checksumSeed;
     public Ext4Reader(Stream image)
     {
         this.image=image;info=FileSystemInspector.Read(image);
@@ -24,6 +25,13 @@ public sealed class Ext4Reader
             throw new NotSupportedException("Unsupported EXT features or pending journal recovery.");
         if(info.BlockSize>32768)throw new NotSupportedException("64 KiB EXT blocks are not implemented.");
         Span<byte> sb=stackalloc byte[1024];ReadAt(image,1024,sb,info.FileSystemBytes);
+        metadataCsum=(info.ReadOnlyFeatures.GetValueOrDefault()&0x400)!=0;
+        if(metadataCsum)
+        {
+            Ext4Checksums.VerifySuperblock(sb);
+            checksumSeed=(info.IncompatibleFeatures&0x2000)!=0?U32(sb,0x270):Ext4Checksums.Update(uint.MaxValue,sb.Slice(104,16));
+            if(U32(sb,72)!=0)throw new NotSupportedException("Metadata checksums require Linux inode layout.");
+        }
         perGroup=U32(sb,40);inodeSize=U32(sb,76)==0?128u:U16(sb,88);
         wide=(info.IncompatibleFeatures&0x80)!=0;hasType=(info.IncompatibleFeatures&2)!=0;
         descSize=wide?U16(sb,254):32u;
@@ -37,9 +45,11 @@ public sealed class Ext4Reader
         if(number==0||number>info.InodeCount)throw new InvalidDataException("Invalid inode number.");
         uint group=(number-1)/perGroup,index=(number-1)%perGroup;
         byte[] desc=new byte[descSize];ReadAt(image,checked(descriptorStart+(ulong)group*descSize),desc,info.FileSystemBytes);
+        if(metadataCsum)Ext4Checksums.VerifyGroup(checksumSeed,group,desc);
         ulong table=U32(desc,8);if(wide)table|=(ulong)U32(desc,40)<<32;
         if(table==0||table>=info.BlockCount)throw new InvalidDataException("Invalid inode table.");
         byte[] data=new byte[inodeSize];ReadAt(image,checked(table*info.BlockSize+(ulong)index*inodeSize),data,info.FileSystemBytes);
+        if(metadataCsum)Ext4Checksums.VerifyInode(checksumSeed,number,data);
         return data;
     }
     private static Ext4Inode Parse(uint n,byte[] b)
