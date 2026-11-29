@@ -1,0 +1,116 @@
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+namespace RomForge.Core;
+
+public sealed record PortImage(string Name,long Bytes,string Sha256,ImageKind Kind);
+public sealed record PortSource(string Role,string Directory,BuildProperties? Properties,IReadOnlyList<PortImage> Images);
+public sealed record PortCandidate(string Partition,string Role,string Status,string Reason,PortImage? Image);
+public sealed record PortIssue(string Severity,string Code,string Message);
+public sealed record PortAnalysis(string Status,bool FlashEnabled,PortProfile Profile,IReadOnlyList<PortSource> Sources,
+    IReadOnlyList<PortCandidate> Candidates,IReadOnlyList<PortIssue> Issues);
+
+/// <summary>Read-only dry-run. Never approves installation or generates flashing instructions.</summary>
+public static class PortPlanner
+{
+    private static readonly string[] Hardware=["boot","init_boot","vendor_boot","dtbo","vendor","odm","vendor_dlkm","odm_dlkm","system_dlkm"];
+    private static readonly string[] Framework=["system","system_ext","product"];
+    private static readonly string[] Firmware=["modem","bluetooth","dsp","adsp","cdsp"];
+    private static readonly string[] Protected=["abl","xbl","xbl_config","xbl_ramdump","uefi","sbl1","lk","preloader","tz","hyp","devcfg","aop","aop_config","qupfw","keymaster","cmnlib","cmnlib64","uefisecapp","persist","persistbak","modemst1","modemst2","fsg","fsc","frp","userdata","metadata","keystore","sec","misc","vbmeta","vbmeta_system","vbmeta_vendor","super"];
+    public static async Task<PortAnalysis> AnalyzeAsync(PortProfile profile,string baseDir,string donorDir,string stockDir,CancellationToken token=default)
+    {
+        if(!profile.StockRequired)throw new InvalidDataException("Stock input required.");
+        string[] dirs=[Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(donorDir)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(stockDir))];
+        if(dirs.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=3)throw new ArgumentException("Distinct source directories required.");
+        PortSource[] sources=[await ReadSource("base",dirs[0],token),await ReadSource("donor",dirs[1],token),await ReadSource("stock",dirs[2],token)];
+        var issues=new List<PortIssue>();
+        void Issue(string code,string message)=>issues.Add(new("blocker",code,message));
+        void Check(PortSource source,string key,string expected)
+        {
+            string? value=source.Properties?.Get(key);
+            if(value==null)Issue("missing-property",source.Role+": missing or conflicting "+key);
+            else if(!value.Equals(expected,StringComparison.OrdinalIgnoreCase))
+                Issue("property-mismatch",source.Role+": "+key+" = "+value+", expected "+expected);
+        }
+        foreach(var s in sources)
+        {
+            if(s.Properties==null)Issue("missing-properties",s.Role+": provide independently extracted build.prop.");
+            else if(s.Properties.Conflicts.Count>0||s.Properties.UnresolvedDirectives.Count>0)
+                Issue("ambiguous-properties",s.Role+": conflicting properties or unresolved imports.");
+            if(s.Images.Count==0)Issue("empty-source",s.Role+": no extracted partition images.");
+        }
+        Check(sources[0],"ro.product.device",profile.Codename);
+        Check(sources[2],"ro.product.device",profile.Codename);
+        Check(sources[0],"ro.build.version.release",profile.BaseAndroid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Check(sources[1],"ro.build.version.release",profile.DonorAndroid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach(var s in sources)Check(s,"ro.product.cpu.abi",profile.Abi);
+        string? stockVersion=sources[2].Properties?.Get("ro.mi.os.version.name");
+        var match=Regex.Match(stockVersion??"",@"\AOS(?<major>[0-9]+)(?:\.|\z)",RegexOptions.CultureInvariant);
+        if(!match.Success||!int.TryParse(match.Groups["major"].Value,out int major)||major!=profile.StockMajor)
+            Issue("stock-version","Stock HyperOS major version not established by ro.mi.os.version.name.");
+        // Build properties are untrusted assertions. Independent verification remains mandatory.
+        foreach(string code in new[]{"device-region","rollback","oem-provenance","kernel-module-abi","vintf","selinux","avb","partition-budgets","real-device-test"})
+            Issue(code,"Independent "+code+" verification is still required.");
+        var candidates=new List<PortCandidate>();
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var source in sources)
+        foreach(var image in source.Images)
+        {
+            token.ThrowIfCancellationRequested();
+            string name=image.Name;
+            if(!seen.Add(name))continue;
+            string? role=Hardware.Contains(name,StringComparer.OrdinalIgnoreCase)?"base":
+                Framework.Contains(name,StringComparer.OrdinalIgnoreCase)||name.StartsWith("my_",StringComparison.OrdinalIgnoreCase)?"donor":
+                Firmware.Contains(name,StringComparer.OrdinalIgnoreCase)?"stock":null;
+            if(role==null||Protected.Contains(name,StringComparer.OrdinalIgnoreCase))
+            {
+                candidates.Add(new(name,"none","blocked","Protected or unclassified partition; no automatic selection.",null));
+                continue;
+            }
+            var selected=sources.Single(s=>s.Role==role).Images.FirstOrDefault(x=>x.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
+            if(selected==null)
+            {
+                Issue("missing-partition",name+" missing from required "+role+" source.");
+                candidates.Add(new(name,role,"missing","No fallback to another source.",null));
+            }
+            else candidates.Add(new(name,role,"review",role=="stock"?"Firmware requires independent target, region and rollback verification.":"Candidate only; format and compatibility checks required.",selected));
+        }
+        foreach(var required in new[]{("boot","base"),("vendor","base"),("system","donor")})
+            if(!candidates.Any(c=>c.Partition.Equals(required.Item1,StringComparison.OrdinalIgnoreCase)&&c.Role==required.Item2&&c.Image!=null))
+                Issue("required-image","Required candidate missing: "+required.Item2+"/"+required.Item1);
+        return new("ANALYSIS_ONLY",false,profile,sources,candidates.OrderBy(x=>x.Partition,StringComparer.Ordinal).ToArray(),issues.AsReadOnly());
+    }
+
+    private static async Task<PortSource> ReadSource(string role,string dir,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(!Directory.Exists(dir))throw new DirectoryNotFoundException(dir);
+        for(DirectoryInfo? d=new(dir);d!=null;d=d.Parent)
+            if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked source directory.");
+        BuildProperties? props=null;
+        string prop=Path.Combine(dir,"build.prop");
+        if(File.Exists(prop))
+        {
+            if((File.GetAttributes(prop)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked build.prop.");
+            using var reader=File.OpenText(prop);props=BuildPropertyReader.Read(reader);
+        }
+        var images=new List<PortImage>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);int scanned=0;
+        foreach(string path in Directory.EnumerateFiles(dir))
+        {
+            token.ThrowIfCancellationRequested();
+            if(++scanned>10000)throw new InvalidDataException("Source directory entry limit exceeded.");
+            if(!Path.GetExtension(path).Equals(".img",StringComparison.OrdinalIgnoreCase))continue;
+            if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked image.");
+            string name=Path.GetFileNameWithoutExtension(path);
+            if(name.Length==0||name.Length>128||!name.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||!names.Add(name))
+                throw new InvalidDataException("Invalid or duplicate image name.");
+            await using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous|FileOptions.SequentialScan);
+            long length=input.Length;if(length<=0)throw new InvalidDataException("Empty image.");
+            byte[] prefix=new byte[12288];int n=await input.ReadAtLeastAsync(prefix.AsMemory(),prefix.Length,false,token);
+            var kind=ImageProbe.Identify(prefix.AsSpan(0,n));
+            input.Position=0;var digest=await SHA256.HashDataAsync(input,token);
+            if(input.Length!=length)throw new InvalidDataException("Image changed during analysis.");
+            images.Add(new(name,length,Convert.ToHexStringLower(digest),kind));
+        }
+        return new(role,dir,props,images.OrderBy(x=>x.Name,StringComparer.Ordinal).ToArray());
+    }
+}

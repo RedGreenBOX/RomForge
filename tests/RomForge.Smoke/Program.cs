@@ -54,5 +54,6 @@ FileSystemChecks.Run();
 BootExtChecks.Run();
 FstabChecks.Run();
 CompatibilityChecks.Run();
+await PortChecks.Run();
 Console.WriteLine("Smoke and format checks passed");
 

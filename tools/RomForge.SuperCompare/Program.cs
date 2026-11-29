@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var portPlan = args.Length > 0 && args[0] == "port-plan";
+var propInspect = args.Length > 0 && args[0] == "prop-inspect";
+var kernelInspect = args.Length > 0 && args[0] == "kernel-inspect";
 var vintfInspect = args.Length > 0 && args[0] == "vintf-inspect";
 var elfInspect = args.Length > 0 && args[0] == "elf-inspect";
 var contextsInspect = args.Length > 0 && args[0] == "contexts-inspect";
@@ -18,7 +21,9 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = vintfInspect || elfInspect || contextsInspect ? args.Length == 2
+var valid = portPlan ? args.Length == 5
+    : propInspect || kernelInspect ? args.Length == 2
+    : vintfInspect || elfInspect || contextsInspect ? args.Length == 2
     : fstabInspect ? args.Length == 2
     : bootInspect || dtboInspect ? args.Length == 2
     : extList ? args.Length == 2 || args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
@@ -46,6 +51,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare vintf-inspect MANIFEST.xml");
     Console.Error.WriteLine("       RomForge.SuperCompare elf-inspect LIBRARY.so");
     Console.Error.WriteLine("       RomForge.SuperCompare contexts-inspect FILE_CONTEXTS");
+    Console.Error.WriteLine("       RomForge.SuperCompare prop-inspect BUILD.prop");
+    Console.Error.WriteLine("       RomForge.SuperCompare kernel-inspect KERNEL.config");
+    Console.Error.WriteLine("       RomForge.SuperCompare port-plan PROFILE.json BASE_DIR DONOR_DIR STOCK_DIR");
     return 2;
 }
 
@@ -58,6 +66,23 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (portPlan || propInspect || kernelInspect)
+    {
+        object report;
+        if (portPlan)
+        {
+            using var profile = File.OpenRead(args[1]);
+            var target = PortProfile.Read(profile);
+            report = await PortPlanner.AnalyzeAsync(target, args[2], args[3], args[4], cancellation.Token);
+        }
+        else
+        {
+            using var reader = File.OpenText(args[1]);
+            report = propInspect ? (object)BuildPropertyReader.Read(reader) : KernelConfigReader.Read(reader);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return 0;
+    }
     if (vintfInspect || elfInspect || contextsInspect)
     {
         using var stream = File.OpenRead(args[1]);
