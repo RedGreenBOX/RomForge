@@ -29,14 +29,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           foreach ($rid in @('win-x64', 'win-arm64')) {
-            dotnet publish tools/RomForge.SuperCompare -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o "dev/$rid"
+            dotnet publish tools/RomForge.SuperCompare -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o "dev/$rid"
             if (!(Test-Path "dev/$rid/RomForge.SuperCompare.exe")) {
               throw "Missing published executable for $rid"
             }
+            Move-Item "dev/$rid/RomForge.SuperCompare.exe" "dev/RomForge.SuperCompare-$rid.exe"
           }
-          Copy-Item docs/SUPER-COMPARE.md dev/
-          $env:GITHUB_SHA | Set-Content dev/commit.txt
-          Compress-Archive -Path dev/* -DestinationPath RomForge-dev.zip
       - name: Publish rolling prerelease
         if: github.ref == 'refs/heads/main'
         env:
@@ -51,16 +49,27 @@ jobs:
             exit 0
           fi
 
+          assets=(dev/RomForge.SuperCompare-win-x64.exe dev/RomForge.SuperCompare-win-arm64.exe)
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "Missing executable: $asset" >&2
+              exit 1
+            fi
+          done
+
           if is_prerelease="$(gh release view dev --json isPrerelease --jq .isPrerelease)"; then
             if [[ "$is_prerelease" != true ]]; then
               echo "The dev tag already belongs to a stable release." >&2
               exit 1
             fi
-            gh release upload dev RomForge-dev.zip --clobber
+            gh release upload dev "${assets[@]}" --clobber
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" \
               -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA."
+            if [[ "$(gh release view dev --json assets --jq '.assets[] | select(.name == "RomForge-dev.zip") | .name')" == RomForge-dev.zip ]]; then
+              gh release delete-asset dev RomForge-dev.zip --yes
+            fi
           else
-            gh release create dev RomForge-dev.zip --target "$GITHUB_SHA" \
+            gh release create dev "${assets[@]}" --target "$GITHUB_SHA" \
               --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA."
           fi
