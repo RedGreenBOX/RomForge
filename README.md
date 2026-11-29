@@ -9,4 +9,4 @@ Target stack: .NET 11 / C# 15, WinUI 3 / Windows App SDK 2.7 stable, independent
 
 See [roadmap](ROADMAP.md), [MIK static audit](docs/MIK-AUDIT.md) and [architecture](docs/ARCHITECTURE.md) when added.
 
-This repository starts with design and an image identification core. Full extraction, GUI, building and physical device testing are not yet implemented here. Do not flash experimental output.
+The repository contains experimental extraction, filesystem workspace, patching, Super and boot rebuilding, compatibility diagnostics and a first native WinUI 3 GUI. See [GUI instructions](docs/WINDOWS-GUI.md), [CLI pipeline](docs/PORT-PIPELINE.md) and [roadmap](ROADMAP.md). GUI artifacts are produced by the separate Windows GUI build workflow; successful build/launch and physical device validation remain pending. Do not flash experimental output.

@@ -1,0 +1,65 @@
+<Window x:Class="RomForge.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="RomForge">
+    <Grid Padding="24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Spacing="4">
+            <TextBlock Text="RomForge" Style="{StaticResource TitleTextBlockStyle}"/>
+            <TextBlock Text="Android ROM engineering · POCO F7 / onyx" Opacity="0.7"/>
+            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                Title="Экспериментальный режим" Message="Подготовка образов без автоматической прошивки."/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" MaxHeight="340" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="10">
+                <ComboBox x:Name="Operation" Header="Операция" HorizontalAlignment="Stretch" SelectedIndex="0">
+                    <ComboBoxItem Content="Определение формата"/>
+                    <ComboBoxItem Content="Импорт ROM"/>
+                    <ComboBoxItem Content="Анализ файловой системы"/>
+                    <ComboBoxItem Content="Анализ Boot / Vendor Boot"/>
+                    <ComboBoxItem Content="Анализ AVB"/>
+                    <ComboBoxItem Content="Анализ Super (RAW)"/>
+                    <ComboBoxItem Content="Экспорт рабочей области"/>
+                    <ComboBoxItem Content="Патч рабочей области"/>
+                    <ComboBoxItem Content="Пересборка раздела"/>
+                    <ComboBoxItem Content="Port Pipeline"/>
+                </ComboBox>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBox x:Name="Source" Header="Исходный файл или рабочая область"/>
+                    <Button Grid.Column="1" VerticalAlignment="Bottom" Content="Файл…" Click="PickSource"/>
+                    <Button Grid.Column="2" VerticalAlignment="Bottom" Content="Папка…" Click="PickWorkspace"/>
+                </Grid>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBox x:Name="Recipe" Header="JSON-рецепт (для операций сборки и патчей)"/>
+                    <Button Grid.Column="1" VerticalAlignment="Bottom" Content="Обзор…" Click="PickRecipe"/>
+                </Grid>
+                <TextBox x:Name="Destination" Header="Новая выходная папка (для операций записи)"/>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <TextBox x:Name="Budget" Header="Лимит вывода, ГиБ" Text="32"/>
+                    <TextBox Grid.Column="1" x:Name="Slot" Header="Слот Super" Text="0"/>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+        <Grid Grid.Row="2" RowSpacing="6">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <TextBlock Text="Отчёт операции" Style="{StaticResource SubtitleTextBlockStyle}"/>
+            <TextBox Grid.Row="1" x:Name="Report" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                FontFamily="Consolas" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+        </Grid>
+        <Grid Grid.Row="3" ColumnSpacing="12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Button x:Name="RunButton" Content="Выполнить" Click="Run" Style="{StaticResource AccentButtonStyle}"/>
+            <Button Grid.Column="1" x:Name="CancelButton" Content="Отмена" IsEnabled="False" Click="Cancel"/>
+            <ProgressRing Grid.Column="2" x:Name="Busy" Width="24" Height="24" IsActive="False"/>
+            <TextBlock Grid.Column="3" x:Name="Status" Text="Готово к работе" VerticalAlignment="Center" TextWrapping="Wrap"/>
+        </Grid>
+    </Grid>
+</Window>

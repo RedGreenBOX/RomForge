@@ -1,0 +1,40 @@
+name: Windows GUI build
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - '.github/workflows/gui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            platform: x64
+          - rid: win-arm64
+            platform: ARM64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - name: Publish GUI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.platform }} --self-contained true -o gui-out
+          if (!(Test-Path gui-out/RomForge.exe)) { throw 'Missing GUI executable' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RomForge-GUI-${{ matrix.rid }}
+          path: gui-out/
+          if-no-files-found: error

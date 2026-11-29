@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 namespace RomForge.Core;
 
 /// <summary>Legacy LZ4 framing (independent 8 MiB blocks, implicit EOF).
-/// Encoder emits valid literal-only blocks, prioritizing correctness over compression ratio.</summary>
+/// Encoder uses bounded independent greedy match compression.</summary>
 public static class Lz4LegacyFrame
 {
     private const uint Magic=0x184c2102;
@@ -42,16 +42,9 @@ public static class Lz4LegacyFrame
         {
             token.ThrowIfCancellationRequested();
             int n=Math.Min(Block,bytes.Length-pos);
-            int extra=n>=15?(n-15)/255+1:0;
-            BinaryPrimitives.WriteUInt32LittleEndian(number,(uint)(1+extra+n));output.Write(number);
-            output.WriteByte((byte)(Math.Min(n,15)<<4));
-            if(n>=15)
-            {
-                int rest=n-15;
-                while(rest>=255){output.WriteByte(255);rest-=255;}
-                output.WriteByte((byte)rest);
-            }
-            output.Write(bytes.Slice(pos,n));pos+=n;
+            byte[] encoded=Lz4BlockEncoder.Encode(bytes.Slice(pos,n),token);
+            BinaryPrimitives.WriteUInt32LittleEndian(number,(uint)encoded.Length);output.Write(number);
+            output.Write(encoded);pos+=n;
         }
     }
 }
