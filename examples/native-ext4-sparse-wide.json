@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "imageBytes": 536870912,
+  "maxContentBytes": 8589934592,
+  "timestampSeconds": 0,
+  "metadataChecksums": true,
+  "wideDescriptors": true,
+  "sparseFiles": true
+}

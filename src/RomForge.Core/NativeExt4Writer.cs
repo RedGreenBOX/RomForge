@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 namespace RomForge.Core;
 
-public sealed record NativeExt4Recipe(int SchemaVersion,string ManifestSha256,long ImageBytes,long MaxContentBytes,long TimestampSeconds,bool MetadataChecksums=false)
+public sealed record NativeExt4Recipe(int SchemaVersion,string ManifestSha256,long ImageBytes,long MaxContentBytes,long TimestampSeconds,bool MetadataChecksums=false,bool WideDescriptors=false,bool SparseFiles=false)
 {
     public static NativeExt4Recipe ReadFile(string file)=>RecipeJson.Read<NativeExt4Recipe>(file);
 }
@@ -16,7 +16,7 @@ public static class NativeExt4Writer
 {
     private const int Block=4096,InodeBytes=256;
     private static readonly UTF8Encoding Utf8=new(false,true);
-    private sealed record Run(uint Start,uint Count);
+    private sealed record Run(uint Start,uint Count,uint Logical);
     private sealed record TreeBlock(uint Physical,uint Logical,int Depth,byte[] Bytes);
     private sealed record DirItem(byte[] Name,NodePlan Node);
     private sealed class NodePlan
@@ -52,8 +52,8 @@ public static class NativeExt4Writer
         var manifest=ImageWorkspace.ReadManifest(workspace);
         if(manifest.Format!="EXT"||!manifest.TraversalComplete||manifest.ContentBytes>recipe.MaxContentBytes)
             throw new NotSupportedException("Complete bounded EXT workspace required.");
-        var layout=Ext4LayoutPlanner.PlanWorkspace(workspace,recipe.ImageBytes,token);
-        if(!layout.LowerBoundFits)throw new InvalidDataException("Insufficient data capacity.");
+        var layout=Ext4LayoutPlanner.PlanWorkspace(workspace,recipe.ImageBytes,token,recipe.WideDescriptors);
+        if(!layout.LowerBoundFits&&!recipe.SparseFiles)throw new InvalidDataException("Insufficient data capacity.");
         if(layout.Groups.Count>4096)throw new NotSupportedException("Native group count limit exceeded.");
         var groups=layout.Groups.Select(p=>new Group{Plan=p}).ToArray();
         // Limit in-memory bitmap and per-inode state independently from image size.
@@ -131,7 +131,7 @@ public static class NativeExt4Writer
         }
         for(uint i=0;i<10;i++){Bit(groups[0].Inodes,i);groups[0].UsedInodes++;}
         int groupIndex=0;
-        List<Run> Allocate(ulong count)
+        List<Run> Allocate(ulong count,uint logical=0)
         {
             var result=new List<Run>();
             while(count>0)
@@ -141,7 +141,7 @@ public static class NativeExt4Writer
                 var g=groups[groupIndex];uint take=(uint)Math.Min(Math.Min(count,g.Plan.DataCapacity-g.UsedData),32768ul);
                 uint start=checked((uint)(g.Plan.DataStart+g.UsedData));
                 for(uint i=0;i<take;i++)Bit(g.Blocks,checked((uint)(start-g.Plan.FirstBlock)+i));
-                g.UsedData+=take;count-=take;result.Add(new(start,take));
+                g.UsedData+=take;count-=take;result.Add(new(start,take,logical));logical=checked(logical+take);
                 if(result.Count>65536)throw new NotSupportedException("Extent allocation limit exceeded.");
             }
             return result;
@@ -164,8 +164,17 @@ public static class NativeExt4Writer
                 if(p.Size>64*1024*1024)throw new InvalidDataException("Directory too large.");
             }
             else p.Links=(uint)p.Aliases.Count;
+            if(Ceil(p.Size,Block)>uint.MaxValue)throw new NotSupportedException("Logical block limit exceeded.");
             if(p.Links>65000)throw new NotSupportedException("Link count outside supported range.");
-            if(!p.FastLink)p.Runs=Allocate(Ceil(p.Size,Block));
+            if(p.Entry.Node.Type==0x8000&&recipe.SparseFiles)
+            {
+                foreach(var region in NonzeroRegions(workspace,p.Entry,token))
+                {
+                    p.Runs.AddRange(Allocate(region.Count,region.Logical));
+                    if(p.Runs.Count>65536)throw new NotSupportedException("Sparse extent limit exceeded.");
+                }
+            }
+            else if(!p.FastLink)p.Runs=Allocate(Ceil(p.Size,Block));
             if(p.Link==null)
                 p.ExtentRoot=BuildExtentTree(p,()=>Allocate(1)[0].Start,token);
             if(p.Attrs.Length!=0)
@@ -181,20 +190,22 @@ public static class NativeExt4Writer
             using(var f=new FileStream(stage,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.RandomAccess))
             {
                 created=true;f.SetLength(recipe.ImageBytes);
-                byte[] desc=new byte[checked((int)Ceil((ulong)groups.Length*32,Block)*Block)];
+                int descriptorSize=recipe.WideDescriptors?64:32;
+                byte[] desc=new byte[checked((int)Ceil((ulong)groups.Length*(uint)descriptorSize,Block)*Block)];
                 for(int i=0;i<groups.Length;i++)
                 {
-                    var g=groups[i];int d=i*32;
+                    var g=groups[i];int d=i*descriptorSize;
                     W32(desc,d,(uint)g.Plan.BlockBitmap);W32(desc,d+4,(uint)g.Plan.InodeBitmap);W32(desc,d+8,(uint)g.Plan.InodeTable);
                     W16(desc,d+12,checked((ushort)(g.Plan.DataCapacity-g.UsedData)));
                     W16(desc,d+14,checked((ushort)(ipg-g.UsedInodes)));W16(desc,d+16,checked((ushort)g.Directories));
                     if(recipe.MetadataChecksums)
                     {
                         W16(desc,d+18,4); // inode table initialized
-                        W16(desc,d+24,(ushort)Ext4Checksums.Bitmap(seed,g.Blocks,32768));
-                        W16(desc,d+26,(ushort)Ext4Checksums.Bitmap(seed,g.Inodes,(int)ipg));
+                        uint bc=Ext4Checksums.Bitmap(seed,g.Blocks,32768),ic=Ext4Checksums.Bitmap(seed,g.Inodes,(int)ipg);
+                        W16(desc,d+24,(ushort)bc);W16(desc,d+26,(ushort)ic);
+                        if(recipe.WideDescriptors){W16(desc,d+56,(ushort)(bc>>16));W16(desc,d+58,(ushort)(ic>>16));}
                         W16(desc,d+28,checked((ushort)(ipg-g.UsedInodes)));
-                        Ext4Checksums.SetGroup(seed,(uint)i,desc.AsSpan(d,32));
+                        Ext4Checksums.SetGroup(seed,(uint)i,desc.AsSpan(d,descriptorSize));
                     }
                 }
                 uint stamp=(uint)recipe.TimestampSeconds;
@@ -207,7 +218,7 @@ public static class NativeExt4Writer
                     W32(sb,48,stamp);W16(sb,54,ushort.MaxValue);W16(sb,56,0xef53);W16(sb,58,1);W16(sb,60,1);
                     W32(sb,64,stamp);W32(sb,76,1);W32(sb,84,11);W16(sb,88,InodeBytes);
                     W16(sb,90,checked((ushort)g.Plan.Group));W32(sb,92,8); // EXT_ATTR
-                    W32(sb,96,0x42);W32(sb,100,recipe.MetadataChecksums?0x402u:2u); // FILETYPE | EXTENTS; LARGE_FILE
+                    W32(sb,96,recipe.WideDescriptors?0xc2u:0x42u);if(recipe.WideDescriptors)W16(sb,254,64);W32(sb,100,recipe.MetadataChecksums?0x402u:2u); // FILETYPE | EXTENTS; LARGE_FILE
                     uuid.CopyTo(sb,104);
                     "RomForge"u8.CopyTo(sb.AsSpan(120));W16(sb,348,32);W16(sb,350,32);
                     W32(sb,264,stamp);
@@ -305,15 +316,13 @@ public static class NativeExt4Writer
             W16(node,4,(ushort)((bytes-12)/12));W16(node,6,(ushort)depth);
             return node;
         }
-        uint logical=0;
         byte[] Leaf(int offset,int count,int bytes)
         {
             byte[] leaf=Header(bytes,count,0);
             for(int i=0;i<count;i++)
             {
                 var r=p.Runs[offset+i];int at=12+i*12;
-                W32(leaf,at,logical);W16(leaf,at+4,checked((ushort)r.Count));W32(leaf,at+8,r.Start);
-                logical=checked(logical+r.Count);
+                W32(leaf,at,r.Logical);W16(leaf,at+4,checked((ushort)r.Count));W32(leaf,at+8,r.Start);
             }
             return leaf;
         }
@@ -332,7 +341,7 @@ public static class NativeExt4Writer
         var level=new List<TreeBlock>();
         for(int offset=0;offset<p.Runs.Count;offset+=capacity)
         {
-            token.ThrowIfCancellationRequested();uint first=logical;
+            token.ThrowIfCancellationRequested();uint first=p.Runs[offset].Logical;
             byte[] bytes=Leaf(offset,Math.Min(capacity,p.Runs.Count-offset),Block);
             var leaf=new TreeBlock(allocate(),first,0,bytes);p.ExtentBlocks.Add(leaf);level.Add(leaf);
         }
@@ -433,20 +442,72 @@ public static class NativeExt4Writer
         }
         W32(result,12,zeroHash?0:blockHash);return result;
     }
+    private sealed record LogicalRegion(uint Logical,uint Count);
+    // Infer holes from content, not original allocation evidence. Read and hash
+    // the whole blob before planning; bounded region count and fixed memory.
+    private static IReadOnlyList<LogicalRegion> NonzeroRegions(string workspace,WorkspaceEntry entry,CancellationToken token)
+    {
+        string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
+        using var input=File.OpenRead(path);
+        if((ulong)input.Length!=entry.Node.Size||Ceil(entry.Node.Size,Block)>uint.MaxValue)
+            throw new InvalidDataException("Sparse blob size outside supported logical address range.");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer=new byte[1024*1024];long left=input.Length;uint logical=0;
+        var regions=new List<LogicalRegion>();
+        while(left>0)
+        {
+            token.ThrowIfCancellationRequested();
+            int n=(int)Math.Min(left,buffer.Length);input.ReadExactly(buffer.AsSpan(0,n));hash.AppendData(buffer,0,n);
+            for(int at=0;at<n;at+=Block,logical++)
+            {
+                if(!HasNonzero(buffer.AsSpan(at,Math.Min(Block,n-at))))continue;
+                if(regions.Count!=0&&regions[^1].Logical+regions[^1].Count==logical)
+                    regions[^1]=regions[^1] with{Count=regions[^1].Count+1};
+                else
+                {
+                    if(regions.Count>=65536)throw new NotSupportedException("Sparse region limit exceeded.");
+                    regions.Add(new(logical,1));
+                }
+            }
+            left-=n;
+        }
+        if(input.ReadByte()!=-1||Convert.ToHexStringLower(hash.GetHashAndReset())!=SuperBuildRecipe.Digest(entry.Sha256))
+            throw new InvalidDataException("Sparse planning digest mismatch.");
+        return regions.AsReadOnly();
+    }
+    private static bool HasNonzero(ReadOnlySpan<byte> data)
+    {
+        foreach(byte x in data)if(x!=0)return true;
+        return false;
+    }
     private static void WriteData(Stream output,Stream input,List<Run> runs,ulong size,string? expected,CancellationToken token)
     {
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] bytes=new byte[1024*1024];ulong left=size;
-        foreach(var run in runs)
+        byte[] bytes=new byte[1024*1024];ulong position=0;
+        void Transfer(ulong count,bool hole)
         {
-            output.Position=(long)run.Start*Block;ulong remaining=Math.Min(left,(ulong)run.Count*Block);
-            while(remaining>0)
+            while(count>0)
             {
-                token.ThrowIfCancellationRequested();int n=(int)Math.Min(remaining,(ulong)bytes.Length);
-                input.ReadExactly(bytes.AsSpan(0,n));hash.AppendData(bytes,0,n);output.Write(bytes,0,n);left-=(uint)n;remaining-=(uint)n;
+                token.ThrowIfCancellationRequested();int n=(int)Math.Min(count,(ulong)bytes.Length);
+                input.ReadExactly(bytes.AsSpan(0,n));hash.AppendData(bytes,0,n);
+                if(hole)
+                {
+                    if(HasNonzero(bytes.AsSpan(0,n)))throw new InvalidDataException("Sparse plan changed.");
+                }
+                else output.Write(bytes,0,n);
+                position+=(uint)n;count-=(uint)n;
             }
         }
-        if(left!=0||input.ReadByte()!=-1||(expected!=null&&Convert.ToHexStringLower(hash.GetHashAndReset())!=expected))
+        foreach(var run in runs)
+        {
+            ulong start=(ulong)run.Logical*Block;
+            if(start<position||start>=size)throw new InvalidDataException("Invalid logical extent position.");
+            Transfer(start-position,true);
+            output.Position=(long)run.Start*Block;
+            Transfer(Math.Min(size-position,(ulong)run.Count*Block),false);
+        }
+        Transfer(size-position,true);
+        if(input.ReadByte()!=-1||(expected!=null&&Convert.ToHexStringLower(hash.GetHashAndReset())!=expected))
             throw new InvalidDataException("Data allocation or digest mismatch.");
     }
     private static ulong Ceil(ulong n,ulong d)=>n/d+(n%d==0?0ul:1ul);

@@ -6,10 +6,10 @@ public sealed record Ext4LayoutPlan(ulong ImageBytes,uint BlockSize,uint BlocksP
     ulong MinimumDataBlocks,ulong ReservedMetadataBlocks,ulong DataCapacity,bool LowerBoundFits,
     bool WriterAvailable,IReadOnlyList<Ext4GroupPlan> Groups,IReadOnlyList<string> Limitations);
 
-/// <summary>Conservative preliminary 32-bit 4KiB EXT layout model; does not serialize a filesystem.</summary>
+/// <summary>Conservative preliminary 4KiB EXT layout model with 32/64-byte descriptors and 32-bit block address limits; does not serialize a filesystem.</summary>
 public static class Ext4LayoutPlanner
 {
-    public static Ext4LayoutPlan PlanWorkspace(string workspace,long maxImageBytes,CancellationToken token=default)
+    public static Ext4LayoutPlan PlanWorkspace(string workspace,long maxImageBytes,CancellationToken token=default,bool wideDescriptors=false)
     {
         const uint block=4096,perGroup=32768,inodeBytes=256;
         if(maxImageBytes<=0||maxImageBytes%block!=0||(ulong)maxImageBytes/block>uint.MaxValue)
@@ -57,7 +57,7 @@ public static class Ext4LayoutPlanner
         ulong required=checked((ulong)inodeIds.Count+9);
         uint ipg=checked((uint)(Ceil(Math.Max(16ul,Ceil(required,groups)),block/inodeBytes)*(block/inodeBytes)));
         if(ipg>block*8)throw new NotSupportedException("Inode bitmap capacity exceeded.");
-        ulong table=Ceil((ulong)ipg*inodeBytes,block),gdt=Ceil((ulong)groups*32,block);
+        ulong table=Ceil((ulong)ipg*inodeBytes,block),gdt=Ceil((ulong)groups*(wideDescriptors?64u:32u),block);
         var rows=new List<Ext4GroupPlan>();ulong metadata=0,capacity=0;
         for(uint g=0;g<groups;g++)
         {

@@ -4,7 +4,7 @@ using System.Text;
 namespace RomForge.Core;
 
 public sealed record NativeErofsRecipe(int SchemaVersion,string ManifestSha256,long MaxImageBytes,
-    long MaxContentBytes,long TimestampSeconds,string Compression="none")
+    long MaxContentBytes,long TimestampSeconds,string Compression="none",bool CompactIndexes=false)
 {
     public static NativeErofsRecipe ReadFile(string path)=>RecipeJson.Read<NativeErofsRecipe>(path);
 }
@@ -27,12 +27,13 @@ public static class NativeErofsWriter
         internal uint Start,Links,Number;
         internal List<CompressionRun>? Runs;
         internal int IndexBytes;
+        internal bool Compact;
     }
     private sealed record CompressionRun(int Bytes,bool Compressed);
     private sealed record DirectoryItem(byte[] Name,InodePlan Inode);
     public static NativeErofsResult Build(string workspace,string output,NativeErofsRecipe recipe,CancellationToken token=default)
     {
-        if(recipe.SchemaVersion!=1||recipe.MaxImageBytes<Block*3||recipe.MaxContentBytes<0||recipe.TimestampSeconds<0||recipe.Compression is not ("none" or "lz4"))
+        if(recipe.SchemaVersion!=1||recipe.MaxImageBytes<Block*3||recipe.MaxContentBytes<0||recipe.TimestampSeconds<0||recipe.Compression is not ("none" or "lz4")||(recipe.CompactIndexes&&recipe.Compression!="lz4"))
             throw new InvalidDataException("Invalid native EROFS recipe.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
         string manifestFile=Path.Combine(workspace,"workspace.json");
@@ -142,7 +143,7 @@ public static class NativeErofsWriter
                 {
                     indexBudget=checked(indexBudget+extra);
                     if(indexBudget>64L*1024*1024)throw new InvalidDataException("Compressed index budget exceeded.");
-                    plan.Runs=runs;plan.IndexBytes=extra;
+                    plan.Runs=runs;plan.IndexBytes=extra;plan.Compact=recipe.CompactIndexes;
                 }
             }
         }
@@ -152,7 +153,18 @@ public static class NativeErofsWriter
             int bytes=64+plan.Xattrs.Length;
             if(bytes>Block)throw new NotSupportedException("Inline xattrs exceed one metadata block.");
             if(meta%Block+(uint)bytes>Block)meta=Align(meta,Block);
-            plan.Nid=meta/32;meta=Align(checked(meta+(uint)bytes+(uint)plan.IndexBytes),32);
+            plan.Nid=meta/32;
+            if(plan.Compact)
+            {
+                ulong header=Align(meta+(uint)bytes,8);
+                ulong first=header+8,count=Align(plan.Size,Block)/Block;
+                ulong prefix=Math.Min(count,((32-first%32)%32)/4);
+                ulong middle=(count-prefix)/16*16;
+                ulong suffix=count-prefix-middle;
+                ulong end=first+Align(prefix*4,8)+middle*2+Align(suffix*4,8);
+                plan.IndexBytes=checked((int)(end-meta-(uint)bytes));
+            }
+            meta=Align(checked(meta+(uint)bytes+(uint)plan.IndexBytes),32);
         }
         ulong next=1+Align(meta,Block)/Block;
         foreach(var plan in plans)
@@ -180,13 +192,13 @@ public static class NativeErofsWriter
                 {
                     token.ThrowIfCancellationRequested();
                     var node=plan.Entry.Node;byte[] inode=new byte[64];
-                    W16(inode,0,plan.Runs!=null?(ushort)3:(ushort)1); // extended, FULL compressed or FLAT_PLAIN
+                    W16(inode,0,plan.Runs!=null?(plan.Compact?(ushort)7:(ushort)3):(ushort)1); // extended, FULL compressed or FLAT_PLAIN
                     W16(inode,2,plan.Xattrs.Length==0?(ushort)0:checked((ushort)(1+(plan.Xattrs.Length-12)/4)));
                     W16(inode,4,node.Mode);W64(inode,8,plan.Size);W32(inode,16,plan.Runs!=null?(uint)plan.Runs.Count:plan.Start);
                     W32(inode,20,plan.Number);W32(inode,24,node.Uid);W32(inode,28,node.Gid);
                     W64(inode,32,(ulong)recipe.TimestampSeconds);W32(inode,44,plan.Links);
                     f.Position=checked(Block+(long)plan.Nid*32);f.Write(inode);f.Write(plan.Xattrs);
-                    if(plan.Runs!=null)WriteIndexes(f,plan);
+                    if(plan.Runs!=null){if(plan.Compact)WriteCompactIndexes(f,plan);else WriteIndexes(f,plan);}
                     if(plan.Children!=null)
                     {
                         f.Position=(long)plan.Start*Block;WriteDirectory(f,plan.Children,token);
@@ -254,6 +266,44 @@ public static class NativeErofsWriter
         if(input.ReadByte()!=-1||Convert.ToHexStringLower(hash.GetHashAndReset())!=SuperBuildRecipe.Digest(entry.Sha256))
             throw new InvalidDataException("Blob hash mismatch during compression planning.");
         return runs;
+    }
+    private sealed record CompactRow(int Type,int Back,int Forward);
+    private static void WriteCompactIndexes(Stream output,InodePlan plan)
+    {
+        output.Position=checked((long)Align((ulong)output.Position,8));
+        byte[] header=new byte[8];W16(header,4,1);output.Write(header);
+        ulong first=(ulong)output.Position;
+        var rows=new List<CompactRow>();
+        foreach(var run in plan.Runs!)
+        {
+            rows.Add(new(run.Compressed?1:0,0,0));
+            if(run.Compressed)for(int j=1;j<run.Bytes/Block;j++)rows.Add(new(2,j,run.Bytes/Block-j));
+        }
+        if((ulong)rows.Count!=Align(plan.Size,Block)/Block)throw new InvalidDataException("Compact index count mismatch.");
+        int prefix=Math.Min(rows.Count,(int)(((32-first%32)%32)/4));
+        int middle=(rows.Count-prefix)/16*16;
+        uint next=plan.Start;
+        void Pack(int start,int count,int slots,int bytes)
+        {
+            byte[] pack=new byte[bytes];int bits=(bytes-4)*8/slots;
+            uint physicalBase=checked(next-1);
+            for(int i=0;i<count;i++)
+            {
+                var row=rows[start+i];int value;
+                if(row.Type==2)value=i==slots-1?row.Forward:row.Back;
+                else{value=0;next++;}
+                value|=row.Type<<12;
+                for(int j=0;j<14;j++)if((value&(1<<j))!=0)
+                {
+                    int bit=i*bits+j;pack[bit/8]|=(byte)(1<<(bit%8));
+                }
+            }
+            W32(pack,bytes-4,physicalBase);output.Write(pack);
+        }
+        for(int i=0;i<prefix;i+=2)Pack(i,Math.Min(2,prefix-i),2,8);
+        for(int i=prefix;i<prefix+middle;i+=16)Pack(i,16,16,32);
+        for(int i=prefix+middle;i<rows.Count;i+=2)Pack(i,Math.Min(2,rows.Count-i),2,8);
+        if(next-plan.Start!=(uint)plan.Runs!.Count)throw new InvalidDataException("Compact physical block count mismatch.");
     }
     private static void WriteIndexes(Stream output,InodePlan plan)
     {

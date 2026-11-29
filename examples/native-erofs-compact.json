@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "maxImageBytes": 8589934592,
+  "maxContentBytes": 8589934592,
+  "timestampSeconds": 0,
+  "compression": "lz4",
+  "compactIndexes": true
+}
