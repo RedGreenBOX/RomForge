@@ -1,0 +1,82 @@
+name: Dev build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: romforge-dev-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - name: Run core smoke tests
+        run: dotnet run --project tests/RomForge.Smoke -c Release
+      - name: Publish Windows CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($rid in @('win-x64', 'win-arm64')) {
+            dotnet publish tools/RomForge.SuperCompare -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o "dev/$rid"
+            if (!(Test-Path "dev/$rid/RomForge.SuperCompare.exe")) {
+              throw "Missing published executable for $rid"
+            }
+          }
+          Copy-Item docs/SUPER-COMPARE.md dev/
+          $env:GITHUB_SHA | Set-Content dev/commit.txt
+          Compress-Archive -Path dev/* -DestinationPath RomForge-dev.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RomForge-dev
+          path: RomForge-dev.zip
+          if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RomForge-dev
+      - name: Publish rolling prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_sha="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "A newer main commit is available. Skipping this release."
+            exit 0
+          fi
+
+          if release="$(gh release view dev --json isPrerelease)"; then
+            if [[ "$(jq -r .isPrerelease <<< "$release")" != true ]]; then
+              echo "The dev tag already belongs to a stable release." >&2
+              exit 1
+            fi
+            gh release upload dev RomForge-dev.zip --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA."
+          else
+            gh release create dev RomForge-dev.zip --target "$GITHUB_SHA" \
+              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA."
+          fi
