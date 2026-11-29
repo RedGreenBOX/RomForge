@@ -41,6 +41,14 @@ public sealed class Ext4Reader
         uint first=U32(sb,20);
         if(first!=(info.BlockSize==1024?1u:0u))throw new InvalidDataException("Invalid first data block.");
         descriptorStart=(ulong)(first+1)*info.BlockSize;
+        if(info.BlockCount<=first||blocksPerGroup>info.BlockSize*8u||perGroup>info.BlockSize*8u)
+            throw new InvalidDataException("Invalid EXT block or inode bitmap geometry.");
+        ulong dataBlocks=info.BlockCount-first;
+        ulong groups=(dataBlocks-1)/blocksPerGroup+1;
+        ulong inodeGroups=(info.InodeCount-1)/perGroup+1;
+        if(inodeGroups>groups||descriptorStart>info.FileSystemBytes||
+            groups>(info.FileSystemBytes-descriptorStart)/descSize)
+            throw new InvalidDataException("EXT group descriptors outside filesystem or inconsistent inode count.");
     }
     private byte[] RawInode(uint number)
     {
@@ -68,7 +76,10 @@ public sealed class Ext4Reader
         }
         ulong table=U32(desc,8);if(wide)table|=(ulong)U32(desc,40)<<32;
         if(table==0||table>=info.BlockCount)throw new InvalidDataException("Invalid inode table.");
-        byte[] data=new byte[inodeSize];ReadAt(image,checked(table*info.BlockSize+(ulong)index*inodeSize),data,info.FileSystemBytes);
+        ulong tableOffset=table*info.BlockSize;
+        if((ulong)perGroup*inodeSize>info.FileSystemBytes-tableOffset)
+            throw new InvalidDataException("EXT inode table outside filesystem.");
+        byte[] data=new byte[inodeSize];ReadAt(image,checked(tableOffset+(ulong)index*inodeSize),data,info.FileSystemBytes);
         if(metadataCsum)Ext4Checksums.VerifyInode(checksumSeed,number,data);
         return data;
     }

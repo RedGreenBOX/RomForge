@@ -9,6 +9,7 @@ public static class DtboReader
     public static DtboInfo Read(Stream image)
     {
         if(!image.CanRead||!image.CanSeek)throw new ArgumentException("Seekable DTBO required.");
+        if(image.Length<32)throw new InvalidDataException("Truncated DT table header.");
         Span<byte> b=stackalloc byte[32];image.Position=0;image.ReadExactly(b);
         if(U32(b,0)!=0xd7b7ab1e)throw new InvalidDataException("Invalid DT table magic.");
         uint total=U32(b,4),header=U32(b,8),entry=U32(b,12),count=U32(b,16),offset=U32(b,20),page=U32(b,24),version=U32(b,28);

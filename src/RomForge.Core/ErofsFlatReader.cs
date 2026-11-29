@@ -38,6 +38,7 @@ public sealed partial class ErofsFlatReader
     }
     public void CopyRegularFile(ulong nid,Stream output,long maxBytes,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         var inode=ReadInode(nid);
         if((inode.Mode&0xf000)!=0x8000||!output.CanWrite||ReferenceEquals(output,image)||maxBytes<0)
             throw new ArgumentException("Regular file and separate output required.");
@@ -47,6 +48,7 @@ public sealed partial class ErofsFlatReader
             CopyLegacyCompressed(inode,output,token);
             return;
         }
+        if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported data layout.");
         var buffer=new byte[info.BlockSize];ulong position=0;
         while(position<inode.Size)
         {
@@ -54,7 +56,6 @@ public sealed partial class ErofsFlatReader
             int count=(int)Math.Min((ulong)buffer.Length,inode.Size-position);
             ReadFlat(inode,position,buffer.AsSpan(0,count));output.Write(buffer,0,count);position+=(uint)count;
         }
-        if(inode.Size==0&&inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported data layout.");
     }
     public IReadOnlyList<ErofsDirectoryEntry> ListDirectory(ulong nid,CancellationToken token=default)
     {

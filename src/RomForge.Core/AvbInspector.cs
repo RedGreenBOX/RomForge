@@ -42,6 +42,8 @@ public static class AvbInspector
         var key=Slice(b,U64(header,64),U64(header,72));
         _=Slice(b,U64(header,80),U64(header,88));
         var descriptors=Slice(b,U64(header,96),U64(header,104));
+        Disjoint((U64(header,32),U64(header,40)),(U64(header,48),U64(header,56)));
+        Disjoint((U64(header,64),U64(header,72)),(U64(header,80),U64(header,88)),(U64(header,96),U64(header,104)));
         string digestStatus="unsupported-algorithm";
         if(algorithm==0)
         {
@@ -97,6 +99,15 @@ public static class AvbInspector
         var s=new UTF8Encoding(false,true).GetString(entry.Slice(start,(int)n));
         if(!s.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_'))throw new InvalidDataException("Invalid AVB partition name.");
         return s;
+    }
+    private static void Disjoint(params (ulong Offset,ulong Size)[] fields)
+    {
+        ulong end=0;
+        foreach(var field in fields.Where(f=>f.Size!=0).OrderBy(f=>f.Offset))
+        {
+            if(field.Offset<end)throw new InvalidDataException("Overlapping AVB fields.");
+            end=checked(field.Offset+field.Size);
+        }
     }
     private static ReadOnlySpan<byte> Slice(byte[] b,ulong offset,ulong size)
     {

@@ -27,6 +27,8 @@ internal static class AvbBudgetChecks
         SHA256.HashData(signed.AsSpan(0,256).ToArray().Concat(signed.AsSpan(576,64).ToArray()).ToArray()).CopyTo(signed,256);
         Check(AvbInspector.Read(new MemoryStream(signed)).DigestStatus=="embedded-digest-matches");
         signed[639]^=1;Check(AvbInspector.Read(new MemoryStream(signed)).DigestStatus=="embedded-digest-mismatch");
+        W64(signed,48,0);Reject<InvalidDataException>(()=>AvbInspector.Read(new MemoryStream(signed)));W64(signed,48,32);
+        W64(signed,88,8);Reject<InvalidDataException>(()=>AvbInspector.Read(new MemoryStream(signed)));W64(signed,88,0);
         var geometry=new SuperGeometry(1024,2,4096,false,16384);
         var meta=new SuperMetadata(0,false,10,2,1,geometry,[new("super",65536,40,4096,0,0)],
             [new("main",16384,4096,0)],[new("system_a","main",1,4096,[new(8,0,40,0)])]);
@@ -40,6 +42,6 @@ internal static class AvbBudgetChecks
         var metadataOverlap=meta with{Devices=[meta.Devices[0] with{FirstLogicalSector=8}]};
         Reject<InvalidDataException>(()=>SuperBudgetPlanner.Analyze(metadataOverlap,new Dictionary<string,ulong>(),0));
         Reject<NotSupportedException>(()=>SuperExtentAllocator.Allocate(metadataOverlap,new Dictionary<string,ulong>(),0));
-        Console.WriteLine("15 AVB and super budget checks passed");
+        Console.WriteLine("17 AVB and super budget checks passed");
     }
 }

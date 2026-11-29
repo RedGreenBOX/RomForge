@@ -31,6 +31,7 @@ internal static class FileSystemChecks
         using var output=new MemoryStream();fs.CopyRegularFile(1,output,3);
         Assert(output.ToArray().SequenceEqual("abc"u8.ToArray()));
         Reject<InvalidDataException>(()=>fs.CopyRegularFile(1,new MemoryStream(),2));
+        Reject<OperationCanceledException>(()=>fs.CopyRegularFile(1,new MemoryStream(),3,new CancellationToken(true)));
         Reject<ArgumentException>(()=>fs.CopyRegularFile(0,new MemoryStream(),1024));
         Reject<InvalidDataException>(()=>fs.ReadInode(ulong.MaxValue));
         var bad=(byte[])img.Clone();W16(bad,8200,11);
@@ -40,6 +41,6 @@ internal static class FileSystemChecks
         W32(modern,1104,0x80);W64(modern,1136,1);
         Assert(FileSystemInspector.Read(new MemoryStream(modern)).RootNid==1);
         Reject<NotSupportedException>(()=>new ErofsFlatReader(new MemoryStream(modern)));
-        Console.WriteLine("13 filesystem checks passed");
+        Console.WriteLine("14 filesystem checks passed");
     }
 }

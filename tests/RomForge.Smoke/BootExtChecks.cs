@@ -12,6 +12,9 @@ internal static class BootExtChecks
     {
         byte[] boot=new byte[12288];"ANDROID!"u8.CopyTo(boot);U32(boot,8,3);U32(boot,12,4);U32(boot,20,1584);U32(boot,40,4);
         "abc"u8.CopyTo(boot.AsSpan(4096));
+        Reject<InvalidDataException>(()=>BootImageReader.Read(new MemoryStream(boot[..7])));
+        Reject<InvalidDataException>(()=>BootImageReader.Read(new MemoryStream(boot[..1579])));
+        Reject<InvalidDataException>(()=>BootImageReader.Read(new MemoryStream(boot[..1580])));
         var bi=BootImageReader.Read(new MemoryStream(boot));
         Assert(bi.Version==4&&bi.Sections.Count==2&&bi.Sections[1].Offset==8192);
         using var outp=new MemoryStream();BootImageReader.CopySection(new MemoryStream(boot),bi.Sections[0],outp,3);
@@ -24,6 +27,7 @@ internal static class BootExtChecks
         Assert(vi.VendorRamdisks.Single().Name=="platform"&&vi.Sections.Count==4);
         U32(vendor,12288,9);Reject<InvalidDataException>(()=>BootImageReader.Read(new MemoryStream(vendor)));
         byte[] dt=new byte[104];BE(dt,0,0xd7b7ab1e);BE(dt,4,104);BE(dt,8,32);BE(dt,12,32);BE(dt,16,1);BE(dt,20,32);BE(dt,24,4096);BE(dt,32,40);BE(dt,36,64);BE(dt,40,123);BE(dt,64,0xd00dfeed);BE(dt,68,40);
+        Reject<InvalidDataException>(()=>DtboReader.Read(new MemoryStream(dt[..31])));
         Assert(DtboReader.Read(new MemoryStream(dt)).Entries.Single().Id==123);
         BE(dt,36,63);Reject<InvalidDataException>(()=>DtboReader.Read(new MemoryStream(dt)));
         byte[] ext=new byte[16*1024];U16(ext,1080,0xef53);U32(ext,1024,16);U32(ext,1028,16);U32(ext,1044,1);U32(ext,1056,16);U32(ext,1064,16);U32(ext,1120,0x42);
@@ -33,6 +37,12 @@ internal static class BootExtChecks
         U16(ext,child,0x81a4);U16(ext,child+2,1000);U16(ext,child+24,2000);U32(ext,child+4,3);U16(ext,child+26,1);U32(ext,child+32,0x80000);
         U16(ext,child+40,0xf30a);U16(ext,child+42,1);U16(ext,child+44,4);U16(ext,child+56,1);U32(ext,child+60,7);
         U32(ext,6144,3);U16(ext,6148,1024);ext[6150]=4;ext[6151]=1;"test"u8.CopyTo(ext.AsSpan(6152));"xyz"u8.CopyTo(ext.AsSpan(7168));
+        var invalidGroup=(byte[])ext.Clone();U32(invalidGroup,1064,8193);
+        Reject<InvalidDataException>(()=>new Ext4Reader(new MemoryStream(invalidGroup)));
+        var invalidCount=(byte[])ext.Clone();U32(invalidCount,1024,17);
+        Reject<InvalidDataException>(()=>new Ext4Reader(new MemoryStream(invalidCount)));
+        var invalidTable=(byte[])ext.Clone();U32(invalidTable,2056,15);
+        Reject<InvalidDataException>(()=>new Ext4Reader(new MemoryStream(invalidTable)).ReadInode(1));
         var fs=new Ext4Reader(new MemoryStream(ext));var item=fs.ListDirectory().Single();
         Assert(item.Name=="test"&&item.Inode.Uid==1000&&item.Inode.Gid==2000);
         using var data=new MemoryStream();fs.CopyRegularFile(3,data,3);Assert(data.ToArray().SequenceEqual("xyz"u8.ToArray()));
@@ -44,6 +54,6 @@ internal static class BootExtChecks
         using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
         U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("15 boot, DTBO and EXT checks passed");
+        Console.WriteLine("22 boot, DTBO and EXT checks passed");
     }
 }
