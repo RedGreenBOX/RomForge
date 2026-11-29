@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "profileFile": "D:\\ROM\\profile.json",
+  "profileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "adapterFile": "D:\\ROM\\adapter.json",
+  "adapterSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "baseDirectory": "D:\\ROM\\base",
+  "donorDirectory": "D:\\ROM\\donor",
+  "stockDirectory": "D:\\ROM\\stock",
+  "sourceSuper": "D:\\ROM\\super.img",
+  "sourceSuperSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "slot": 0,
+  "maxSuperBytes": 17179869184,
+  "reserveBytes": 1073741824,
+  "maxTotalContentBytes": 10737418240,
+  "partitions": [
+    {
+      "partition": "system_a",
+      "sourcePartition": "system",
+      "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "maxContentBytes": 8589934592,
+      "maxImageBytes": 6442450944,
+      "propertyFiles": [
+        "/system/build.prop"
+      ],
+      "fstabFiles": []
+    },
+    {
+      "partition": "vendor_a",
+      "sourcePartition": "vendor",
+      "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "maxContentBytes": 2147483648,
+      "maxImageBytes": 2147483648,
+      "propertyFiles": [],
+      "fstabFiles": []
+    }
+  ]
+}
