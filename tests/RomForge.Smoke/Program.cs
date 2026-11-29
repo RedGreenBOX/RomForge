@@ -45,4 +45,5 @@ try
     catch (ArgumentException) { }
 }
 finally { File.Delete(path); }
-Console.WriteLine("17 smoke checks passed");
+FormatChecks.Run();
+Console.WriteLine("Smoke and format checks passed");

@@ -1,0 +1,75 @@
+using System.Buffers.Binary;
+namespace RomForge.Core;
+
+public sealed record SparseResult(long BytesWritten, uint Crc32, uint ChunkCount);
+public static class SparseConverter
+{
+    private static readonly uint[] Table = Enumerable.Range(0,256).Select(i => {
+        uint c=(uint)i; for(int j=0;j<8;j++) c=(c&1)!=0 ? 0xedb88320u^(c>>1) : c>>1; return c;
+    }).ToArray();
+
+    // Output must be a new empty staging stream. Callers must discard it on any error.
+    public static SparseResult Expand(Stream input, Stream output, long maxOutputBytes, CancellationToken token=default)
+    {
+        if (ReferenceEquals(input,output) || !input.CanRead || !output.CanWrite || maxOutputBytes<0)
+            throw new ArgumentException("Invalid streams or limit.");
+        if (output.CanSeek && (output.Position!=0 || output.Length!=0)) throw new ArgumentException("Output must be empty.");
+        var h=new byte[28]; input.ReadExactly(h);
+        if (U32(h,0)!=0xed26ff3a || U16(h,4)!=1 || U16(h,6)!=0) throw new InvalidDataException("Unsupported sparse version.");
+        int fh=U16(h,8), ch=U16(h,10); uint block=U32(h,12), blocks=U32(h,16), chunks=U32(h,20), expectedCrc=U32(h,24);
+        if(fh<28 || ch<12 || block==0 || block%4!=0 || chunks>10_000_000)
+            throw new InvalidDataException("Invalid sparse header.");
+        ulong size=(ulong)block*blocks;
+        if(size>(ulong)maxOutputBytes) throw new InvalidDataException("Output limit exceeded.");
+        input.ReadExactly(new byte[fh-28]);
+        var header=new byte[ch]; var buffer=new byte[1024*1024]; var word=new byte[4];
+        uint crc=uint.MaxValue; ulong written=0;
+        for(uint i=0;i<chunks;i++)
+        {
+            token.ThrowIfCancellationRequested(); input.ReadExactly(header);
+            int type=U16(header,0); uint n=U32(header,4), total=U32(header,8);
+            ulong bytes=(ulong)n*block;
+            if(total<(uint)ch || bytes>size-written) throw new InvalidDataException("Invalid sparse chunk size.");
+            ulong data=total-(uint)ch;
+            switch(type)
+            {
+                case 0xcac1 when data==bytes: break;
+                case 0xcac2 when data==4: input.ReadExactly(word); for(int j=0;j<buffer.Length;j+=4) word.CopyTo(buffer,j); break;
+                case 0xcac3 when data==0: Array.Clear(buffer); break;
+                case 0xcac4 when n==0 && data==4:
+                    input.ReadExactly(word);
+                    if(U32(word,0)!=~crc) throw new InvalidDataException("Sparse chunk CRC mismatch.");
+                    continue;
+                default: throw new InvalidDataException("Invalid or unsupported sparse chunk.");
+            }
+            ulong remaining=bytes;
+            while(remaining>0)
+            {
+                token.ThrowIfCancellationRequested();
+                int take=(int)Math.Min((ulong)buffer.Length,remaining);
+                if(type==0xcac1) input.ReadExactly(buffer.AsSpan(0,take));
+                output.Write(buffer,0,take);
+                for(int j=0;j<take;j++) crc=Table[(crc^buffer[j])&255]^(crc>>8);
+                remaining-=(uint)take; written+=(uint)take;
+            }
+        }
+        if(written!=size || input.ReadByte()!=-1 || (expectedCrc!=0 && expectedCrc!=~crc))
+            throw new InvalidDataException("Sparse length, trailing data or checksum mismatch.");
+        return new SparseResult((long)written,~crc,chunks);
+    }
+    public static SparseResult ExpandFile(string source,string destination,long maxOutputBytes,CancellationToken token=default)
+    {
+        destination=Path.GetFullPath(destination);
+        if(File.Exists(destination)) throw new IOException("Destination already exists.");
+        string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";
+        try {
+            SparseResult result;
+            using(var input=File.OpenRead(source))
+            using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            { result=Expand(input,output,maxOutputBytes,token); output.Flush(true); }
+            token.ThrowIfCancellationRequested(); File.Move(temporary,destination,false); return result;
+        } finally { if(File.Exists(temporary)) File.Delete(temporary); }
+    }
+    private static ushort U16(byte[] a,int i)=>BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(i));
+    private static uint U32(byte[] a,int i)=>BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(i));
+}
