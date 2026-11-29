@@ -91,7 +91,10 @@ public static class PortPlanner
         if(File.Exists(prop))
         {
             if((File.GetAttributes(prop)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked build.prop.");
-            using var reader=File.OpenText(prop);props=BuildPropertyReader.Read(reader);propertyOrigin="external build.prop";
+            using var file=File.OpenRead(prop);
+            if(file.Length>16L*1024*1024)throw new InvalidDataException("External build.prop exceeds size limit.");
+            using var reader=new StreamReader(file,new System.Text.UTF8Encoding(false,true));
+            props=BuildPropertyReader.Read(reader);propertyOrigin="external build.prop";
         }
         var images=new List<PortImage>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);int scanned=0;
         foreach(string path in Directory.EnumerateFiles(dir))

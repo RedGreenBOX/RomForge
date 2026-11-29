@@ -24,7 +24,10 @@ public static class WorkspacePatchExecutor
         if(manifestHash!=SuperBuildRecipe.Digest(recipe.ManifestSha256))throw new InvalidDataException("Workspace manifest hash mismatch.");
         var manifest=ImageWorkspace.ReadManifest(source);
         if(!manifest.TraversalComplete)throw new InvalidDataException("Incomplete workspace traversal.");
-        var edits=recipe.Edits.ToDictionary(e=>e.Path,StringComparer.Ordinal);
+        var edits=new Dictionary<string,WorkspaceFileEdit>(StringComparer.Ordinal);
+        foreach(var edit in recipe.Edits)
+            if(edit==null||string.IsNullOrEmpty(edit.Path)||!edits.TryAdd(edit.Path,edit))
+                throw new InvalidDataException("Invalid or duplicate workspace edit.");
         var entries=manifest.Entries.ToDictionary(e=>e.Path,StringComparer.Ordinal);
         var aliases=manifest.Entries.Where(e=>e.Node.Type!=0x4000).GroupBy(e=>e.Node.Id).ToDictionary(g=>g.Key,g=>g.Count());
         foreach(var e in edits.Values)
@@ -125,6 +128,7 @@ internal static class PipelinePaths
     }
     internal static string Hash(string file,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         ImageWorkspace.Ordinary(file);
         using var input=File.OpenRead(file);using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer=new byte[1024*1024];int n;
@@ -133,9 +137,11 @@ internal static class PipelinePaths
     }
     internal static void Copy(string source,string dest,long bytes,string expected,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         ImageWorkspace.Ordinary(source);
-        using var input=File.OpenRead(source);using var output=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        using var input=File.OpenRead(source);
         if(input.Length!=bytes||bytes<0)throw new InvalidDataException("Input size mismatch.");
+        using var output=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer=new byte[1024*1024];long left=bytes;
         while(left>0)

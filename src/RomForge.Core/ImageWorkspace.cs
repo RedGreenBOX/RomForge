@@ -16,6 +16,7 @@ public static class ImageWorkspace
     public static WorkspaceManifest Export(Stream image,string destination,long maxBytes,CancellationToken token=default)
     {
         if(maxBytes<0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        token.ThrowIfCancellationRequested();
         var format=FileSystemInspector.Read(image).Format;
         var fs=new VirtualImageReader(image);
         destination=NewDestination(destination);
@@ -51,7 +52,10 @@ public static class ImageWorkspace
                                 fs.CopyFile(entry.Node,output,(long)entry.Node.Size,token);
                             using var input=File.OpenRead(path);
                             if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
-                            sha=Convert.ToHexStringLower(SHA256.HashData(input));blob=id;
+                            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                            byte[] buffer=new byte[65536];int n;
+                            while((n=input.Read(buffer))!=0){token.ThrowIfCancellationRequested();hash.AppendData(buffer,0,n);}
+                            sha=Convert.ToHexStringLower(hash.GetHashAndReset());blob=id;
                             total+=input.Length;status="exported";
                         }
                         catch(NotSupportedException){File.Delete(path);status="unsupported";}
@@ -85,8 +89,17 @@ public static class ImageWorkspace
         using var file=File.OpenRead(path);
         if(file.Length>128L*1024*1024)throw new InvalidDataException("Workspace manifest too large.");
         var m=JsonSerializer.Deserialize<WorkspaceManifest>(file,Json)??throw new InvalidDataException("Missing manifest.");
-        if(m.SchemaVersion!=1||m.Entries==null||m.Entries.Count is <1 or >100000||m.ContentBytes<0)
+        if(m.SchemaVersion!=1||m.Format is not ("EXT" or "EROFS")||m.Entries==null||m.Entries.Count is <1 or >100000||m.ContentBytes<0)
             throw new InvalidDataException("Invalid workspace manifest.");
+        var paths=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var e in m.Entries)
+        {
+            if(e==null||e.Node==null||string.IsNullOrEmpty(e.Path)||e.Path.Length>4096||!e.Path.StartsWith('/')||
+                e.Path.Contains('\0')||!paths.Add(e.Path)||
+                (e.Path!="/"&&e.Path[1..].Split('/').Any(p=>p.Length==0||p is "." or "..")))
+                throw new InvalidDataException("Invalid or duplicate manifest entry.");
+        }
+        if(!m.Entries.Any(e=>e.Path=="/"&&e.Node.Type==0x4000))throw new InvalidDataException("Missing workspace root.");
         return m;
     }
 
@@ -95,7 +108,8 @@ public static class ImageWorkspace
     public static WorkspaceMaterialization Materialize(string workspace,string destination,long maxBytes,CancellationToken token=default)
     {
         if(maxBytes<0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
-        workspace=Path.GetFullPath(workspace);destination=NewDestination(destination);
+        token.ThrowIfCancellationRequested();
+        workspace=Path.GetFullPath(workspace);destination=PipelinePaths.NewDirectory(destination,workspace);
         var manifest=ReadManifest(workspace);
         if(!manifest.TraversalComplete)throw new InvalidDataException("Incomplete workspace traversal.");
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -171,10 +185,7 @@ public static class ImageWorkspace
     }
     private static string NewDestination(string path)
     {
-        path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        if(Path.Exists(path))throw new IOException("Destination already exists.");
-        if(Directory.GetParent(path) is not {Exists:true})throw new DirectoryNotFoundException("Output parent is missing.");
-        return path;
+        return PipelinePaths.NewDirectory(path);
     }
     internal static void Ordinary(string path)
     {

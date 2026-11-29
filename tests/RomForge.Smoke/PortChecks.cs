@@ -37,8 +37,10 @@ internal static class PortChecks
             Assert(plan.Issues.Any(x=>x.Code=="property-mismatch")&&plan.Issues.Any(x=>x.Code=="stock-version"));
             Assert(plan.Candidates.Single(x=>x.Partition=="modem").Status=="missing");
             try{await PortPlanner.AnalyzeAsync(profile,b,b,s);throw new Exception("Duplicate source accepted.");}catch(ArgumentException){}
+            using(var oversized=File.Create(Path.Combine(b,"build.prop")))oversized.SetLength(16L*1024*1024+1);
+            try{await PortPlanner.AnalyzeAsync(profile,b,d,s);throw new Exception("Oversized build.prop accepted.");}catch(InvalidDataException){}
         }
         finally{root.Delete(true);}
-        Console.WriteLine("15 port analysis checks passed");
+        Console.WriteLine("16 port analysis checks passed");
     }
 }

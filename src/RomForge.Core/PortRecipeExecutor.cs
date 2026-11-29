@@ -33,7 +33,7 @@ public static class PortRecipeExecutor
         foreach(var s in recipe.Partitions)
         {
             token.ThrowIfCancellationRequested();
-            if(s.Partition==null||s.Partition.Length is <1 or >128||
+            if(s==null||s.Partition==null||s.Partition.Length is <1 or >128||
                 !s.Partition.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||
                 !seen.Add(s.Partition)||s.Role is not ("base" or "donor"))
                 throw new InvalidDataException("Invalid, duplicate or non-OS selection. Stock firmware remains inventory-only.");
@@ -56,8 +56,7 @@ public static class PortRecipeExecutor
             ImageWorkspace.Ordinary(source);
             jobs.Add((s,image,source));total+=image.Bytes;
         }
-        output=Path.TrimEndingDirectorySeparator(Path.GetFullPath(output));
-        if(Path.Exists(output))throw new IOException("Output already exists.");
+        output=PipelinePaths.NewDirectory(output,analysis.Sources.Select(s=>s.Directory).ToArray());
         var parent=Directory.GetParent(output)??throw new IOException("Missing output parent.");
         if(!parent.Exists)throw new DirectoryNotFoundException(parent.FullName);
         foreach(var source in analysis.Sources)

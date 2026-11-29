@@ -26,6 +26,8 @@ public static class ToolRunner
         if (!Directory.Exists(workingDirectory)) throw new DirectoryNotFoundException(workingDirectory);
         if (OperatingSystem.IsWindows() && !string.Equals(Path.GetExtension(tool.Executable), ".exe", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Only direct executable invocation is supported on Windows.");
+        cancellationToken.ThrowIfCancellationRequested();
+        ImageWorkspace.Ordinary(tool.Executable);
         await using var input = new FileStream(tool.Executable, FileMode.Open, FileAccess.Read, FileShare.Read);
         var digest = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
         if (!digest.Equals(tool.Sha256, StringComparison.OrdinalIgnoreCase))

@@ -17,8 +17,9 @@ public static class RomArchiveImporter
         CancellationToken token=default)
     {
         if(maxOutputBytes<=0)throw new ArgumentOutOfRangeException(nameof(maxOutputBytes));
-        destination=Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
-        if(Path.Exists(destination))throw new IOException("Destination already exists.");
+        token.ThrowIfCancellationRequested();
+        ImageWorkspace.Ordinary(source);
+        destination=PipelinePaths.NewDirectory(destination);
         string parent=Directory.GetParent(destination)?.FullName??throw new IOException("Missing output parent.");
         if(!Directory.Exists(parent))throw new DirectoryNotFoundException(parent);
         string staging=Path.Combine(parent,".romforge-import-"+Guid.NewGuid().ToString("N"));
@@ -26,6 +27,8 @@ public static class RomArchiveImporter
         var files=new List<ImportedRomFile>();
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total=0;
+        var buffer=new byte[1024*1024];
+        bool published=false;
         try
         {
             token.ThrowIfCancellationRequested();
@@ -42,7 +45,7 @@ public static class RomArchiveImporter
                 if(size<=0||size>maxOutputBytes-total)throw new InvalidDataException("Import size limit exceeded or empty image.");
                 string path=Path.Combine(staging,name);
                 using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var buffer=new byte[1024*1024];long remaining=size;
+                long remaining=size;
                 await using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.Asynchronous))
                 {
                     while(remaining>0)
@@ -79,7 +82,9 @@ public static class RomArchiveImporter
             {
                 using Stream decoded=kind==ImageKind.Gzip?new GZipStream(input,CompressionMode.Decompress,true):input;
                 // Limit total decompressed TAR traffic, including unselected entries and headers.
-                using var bounded=new BoundedReadStream(decoded,checked(maxOutputBytes+Math.Min(maxOutputBytes,64L*1024*1024)));
+                long overhead=Math.Min(maxOutputBytes,64L*1024*1024);
+                long scanLimit=maxOutputBytes>long.MaxValue-overhead?long.MaxValue:maxOutputBytes+overhead;
+                using var bounded=new BoundedReadStream(decoded,scanLimit);
                 using var tar=new TarReader(bounded,leaveOpen:true);
                 int count=0;
                 TarEntry? entry;
@@ -102,10 +107,10 @@ public static class RomArchiveImporter
                 await JsonSerializer.SerializeAsync(report,new {schemaVersion=1,files},
                     new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true},token);
             token.ThrowIfCancellationRequested();
-            Directory.Move(staging,destination);
+            Directory.Move(staging,destination);published=true;
             return new(destination,files.AsReadOnly());
         }
-        finally{if(Directory.Exists(staging))Directory.Delete(staging,true);}
+        finally{if(!published&&Directory.Exists(staging))Directory.Delete(staging,true);}
     }
     private static bool IsCandidate(string path)
     {

@@ -48,11 +48,13 @@ internal static class RomArchiveChecks
             }
             var stock=await RomArchiveImporter.ImportAsync(P("stock.tgz"),P("stock"),1024*1024);
             Assert(stock.Files.Count==1&&File.ReadAllBytes(P("stock/boot.img")).SequenceEqual(img));
+            var largeLimit=await RomArchiveImporter.ImportAsync(P("stock.tgz"),P("large-limit"),long.MaxValue);
+            Assert(largeLimit.Files.Count==1);
             File.WriteAllBytes(P("raw.img"),img);
             Assert((await RomArchiveImporter.ImportAsync(P("raw.img"),P("raw"),1024)).Files.Count==1);
             Assert(!root.EnumerateDirectories(".romforge-import-*").Any());
         }
         finally{root.Delete(true);}
-        Console.WriteLine("15 ROM archive checks passed");
+        Console.WriteLine("16 ROM archive checks passed");
     }
 }
