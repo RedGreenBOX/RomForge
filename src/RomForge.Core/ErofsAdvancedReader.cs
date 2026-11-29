@@ -131,6 +131,7 @@ public sealed partial class ErofsFlatReader
 
     private void CopyLegacyCompressed(ErofsInode inode,Stream output,CancellationToken token)
     {
+        if(TryCopyWholeFragment(inode,output,token))return;
         var clusters=inode.DataLayout==3?ReadCompactClusters(inode.Nid,token):ReadLegacyClusters(inode.Nid,token);
         foreach(var cluster in clusters)
         {

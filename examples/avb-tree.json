@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "algorithm": "sha256",
+  "saltHex": "",
+  "blockSize": 4096,
+  "maxImageBytes": 8589934592,
+  "maxTreeBytes": 268435456
+}
