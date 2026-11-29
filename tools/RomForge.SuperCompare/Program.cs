@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var avbSign = args.Length > 0 && args[0] == "avb-sign";
+var avbKey = args.Length > 0 && args[0] == "avb-key-digest";
 var avbVerify = args.Length > 0 && args[0] == "avb-verify";
 var avbTree = args.Length > 0 && args[0] == "avb-tree";
 var nativeExt4 = args.Length > 0 && args[0] == "native-ext4";
@@ -54,7 +56,9 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = avbVerify ? args.Length == 6 && long.TryParse(args[5],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+var valid = avbSign ? args.Length == 5
+    : avbKey ? args.Length == 2
+    : avbVerify ? args.Length == 6 && long.TryParse(args[5],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : avbTree ? args.Length == 4
     : nativeExt4 ? args.Length == 4
     : ext4Layout ? args.Length == 3 && long.TryParse(args[2],NumberStyles.None,CultureInfo.InvariantCulture,out _)
@@ -150,6 +154,8 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare native-ext4 WORKSPACE OUTPUT.img RECIPE.json");
     Console.Error.WriteLine("       RomForge.SuperCompare avb-verify VBMETA.img PARTITION RAW.img TRUSTED_AVB_KEY_SHA256 MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare avb-tree RAW.img TREE.bin RECIPE.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare avb-sign RAW.img OUTPUT.img PRIVATE.pem RECIPE.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare avb-key-digest KEY.pem");
     return 2;
 }
 
@@ -162,6 +168,17 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if(avbKey)
+    {
+        Console.WriteLine(AvbWriter.PublicKeyDigest(args[1]));
+        return 0;
+    }
+    if(avbSign)
+    {
+        var result=AvbWriter.Build(args[1],args[2],args[3],AvbSigningRecipe.ReadFile(args[4]),cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(result,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if(avbVerify)
     {
         var result=AvbVerifier.Verify(args[1],args[2],args[3],args[4],long.Parse(args[5],CultureInfo.InvariantCulture),cancellation.Token);

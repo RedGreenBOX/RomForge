@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "mode": "hash-footer",
+  "partition": "boot",
+  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "publicKeySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "hashAlgorithm": "sha256",
+  "signatureHashAlgorithm": "sha256",
+  "saltHex": "",
+  "rollbackIndex": 0,
+  "maxImageBytes": 134217728,
+  "partitionBytes": 134217728,
+  "maxTreeBytes": 268435456
+}
