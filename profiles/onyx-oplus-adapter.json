@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "onyx-aospa-oplus",
+  "rules": [
+    {
+      "role": "base",
+      "partition": "boot",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "init_boot",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "vendor_boot",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "dtbo",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "vendor",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "odm",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "vendor_dlkm",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "odm_dlkm",
+      "prefix": false
+    },
+    {
+      "role": "base",
+      "partition": "system_dlkm",
+      "prefix": false
+    },
+    {
+      "role": "donor",
+      "partition": "system",
+      "prefix": false
+    },
+    {
+      "role": "donor",
+      "partition": "system_ext",
+      "prefix": false
+    },
+    {
+      "role": "donor",
+      "partition": "product",
+      "prefix": false
+    },
+    {
+      "role": "donor",
+      "partition": "my_",
+      "prefix": true
+    },
+    {
+      "role": "stock",
+      "partition": "modem",
+      "prefix": false
+    },
+    {
+      "role": "stock",
+      "partition": "bluetooth",
+      "prefix": false
+    },
+    {
+      "role": "stock",
+      "partition": "dsp",
+      "prefix": false
+    },
+    {
+      "role": "stock",
+      "partition": "adsp",
+      "prefix": false
+    },
+    {
+      "role": "stock",
+      "partition": "cdsp",
+      "prefix": false
+    }
+  ]
+}

@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var metadataExport = args.Length > 0 && args[0] == "metadata-export";
+var workspaceCompare = args.Length > 0 && args[0] == "workspace-compare";
+var portAdapt = args.Length > 0 && args[0] == "port-adapt";
 var workspaceExport = args.Length > 0 && args[0] == "workspace-export";
 var workspaceMaterialize = args.Length > 0 && args[0] == "workspace-materialize";
 var fsBuild = args.Length > 0 && args[0] == "fs-build";
@@ -33,7 +36,10 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = workspaceExport ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
+var valid = metadataExport ? args.Length == 4
+    : workspaceCompare ? args.Length == 3
+    : portAdapt ? args.Length == 6
+    : workspaceExport ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : workspaceMaterialize ? args.Length == 4 && long.TryParse(args[3],NumberStyles.None,CultureInfo.InvariantCulture,out _)
     : fsBuild ? args.Length == 2
     : superResize ? args.Length == 4
@@ -89,6 +95,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare workspace-export RAW.img OUTPUT_DIR MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare workspace-materialize WORKSPACE OUTPUT_DIR MAX_BYTES");
     Console.Error.WriteLine("       RomForge.SuperCompare fs-build BUILD.json");
+    Console.Error.WriteLine("       RomForge.SuperCompare metadata-export WORKSPACE MOUNT_POINT OUTPUT_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare workspace-compare BEFORE_WORKSPACE AFTER_WORKSPACE");
+    Console.Error.WriteLine("       RomForge.SuperCompare port-adapt PROFILE.json ADAPTER.json BASE_DIR DONOR_DIR STOCK_DIR");
     return 2;
 }
 
@@ -101,6 +110,22 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (metadataExport || workspaceCompare || portAdapt)
+    {
+        object report;
+        if(metadataExport)
+            report=AndroidMetadataExporter.Export(ImageWorkspace.ReadManifest(args[1]),args[2],args[3],cancellation.Token);
+        else if(workspaceCompare)
+            report=WorkspaceRoundtrip.Compare(ImageWorkspace.ReadManifest(args[1]),ImageWorkspace.ReadManifest(args[2]));
+        else
+        {
+            using var profileStream=File.OpenRead(args[1]);
+            var policy=PortAdapterPolicy.ReadFile(args[2]);
+            report=await PortPlanner.AnalyzeAsync(PortProfile.Read(profileStream),args[3],args[4],args[5],cancellation.Token,policy);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (workspaceExport || workspaceMaterialize || fsBuild)
     {
         object report;

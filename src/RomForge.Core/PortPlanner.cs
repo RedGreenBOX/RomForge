@@ -16,7 +16,7 @@ public static class PortPlanner
     private static readonly string[] Framework=["system","system_ext","product"];
     private static readonly string[] Firmware=["modem","bluetooth","dsp","adsp","cdsp"];
     private static readonly string[] Protected=["abl","xbl","xbl_config","xbl_ramdump","uefi","sbl1","lk","preloader","tz","hyp","devcfg","aop","aop_config","qupfw","keymaster","cmnlib","cmnlib64","uefisecapp","persist","persistbak","modemst1","modemst2","fsg","fsc","frp","userdata","metadata","keystore","sec","misc","vbmeta","vbmeta_system","vbmeta_vendor","super"];
-    public static async Task<PortAnalysis> AnalyzeAsync(PortProfile profile,string baseDir,string donorDir,string stockDir,CancellationToken token=default)
+    public static async Task<PortAnalysis> AnalyzeAsync(PortProfile profile,string baseDir,string donorDir,string stockDir,CancellationToken token=default,PortAdapterPolicy? adapter=null)
     {
         if(!profile.StockRequired)throw new InvalidDataException("Stock input required.");
         string[] dirs=[Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(donorDir)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(stockDir))];
@@ -61,7 +61,7 @@ public static class PortPlanner
             string? role=Hardware.Contains(name,StringComparer.OrdinalIgnoreCase)?"base":
                 Framework.Contains(name,StringComparer.OrdinalIgnoreCase)||name.StartsWith("my_",StringComparison.OrdinalIgnoreCase)?"donor":
                 Firmware.Contains(name,StringComparer.OrdinalIgnoreCase)?"stock":null;
-            if(role==null||Protected.Contains(name,StringComparer.OrdinalIgnoreCase))
+            if(role==null||Protected.Contains(name,StringComparer.OrdinalIgnoreCase)||(adapter!=null&&!adapter.Allows(name,role)))
             {
                 candidates.Add(new(name,"none","blocked","Protected or unclassified partition; no automatic selection.",null));
                 continue;
