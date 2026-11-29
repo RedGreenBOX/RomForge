@@ -59,5 +59,6 @@ VirtualImageChecks.Run();
 PatchCodecChecks.Run();
 ErofsAdvancedChecks.Run();
 AvbBudgetChecks.Run();
+await FixedSuperChecks.Run();
 Console.WriteLine("Smoke and format checks passed");
 

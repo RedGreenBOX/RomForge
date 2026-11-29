@@ -62,7 +62,7 @@ internal static class SuperMetadataChecks
         throw new Exception("Invalid extents were accepted.");
     }
 
-    private static byte[] CreateImage()
+    internal static byte[] CreateImage()
     {
         var image = new byte[32768];
         var geometry = image.AsSpan(4096, 52);
