@@ -3,6 +3,8 @@ using static RomForge.Core.FileSystemInspector;
 namespace RomForge.Core;
 
 public sealed record Ext4Inode(uint Number,ushort Mode,uint Uid,uint Gid,ulong Size,uint Flags,ushort Links);
+public sealed record Ext4Xattr(byte NamespaceIndex,string NameHex,string ValueBase64);
+public sealed record Ext4XattrInventory(IReadOnlyList<Ext4Xattr> Inline,bool ExternalBlockPresent);
 public sealed record Ext4DirectoryEntry(string Name,uint InodeNumber,byte Type,Ext4Inode Inode);
 
 /// <summary>Restricted read-only EXT4 reader; legacy direct blocks and bounded extent trees.</summary>
@@ -133,6 +135,70 @@ public sealed class Ext4Reader
         if((inode.Mode&0xf000)!=0x8000||!output.CanWrite||ReferenceEquals(image,output))
             throw new ArgumentException("Regular inode and separate writable output required.");
         Copy(inode,raw,output,maxBytes,token);
+    }
+    public byte[] ReadSymbolicLink(uint number,CancellationToken token=default)
+    {
+        byte[] raw=RawInode(number);var inode=Parse(number,raw);
+        if((inode.Mode&0xf000)!=0xa000||inode.Size==0||inode.Size>4096)
+            throw new InvalidDataException("Invalid symbolic link.");
+        if((inode.Flags&0x10000804)!=0)throw new NotSupportedException("Unsupported EXT symlink flags.");
+        ulong acl=U32(raw,104);if(wide)acl|=(ulong)U16(raw,118)<<32;
+        ulong sectors=U32(raw,28)|((ulong)U16(raw,116)<<32);
+        ulong aclSectors=acl==0?0:info.BlockSize/512;
+        if((inode.Flags&0x40000)!=0)throw new NotSupportedException("Huge-file symlink accounting.");
+        byte[] target;
+        if(inode.Size<=60&&sectors==aclSectors&&(inode.Flags&0x80000)==0)
+            target=raw.AsSpan(40,(int)inode.Size).ToArray();
+        else
+        {
+            using var output=new MemoryStream();Copy(inode,raw,output,4096,token);target=output.ToArray();
+        }
+        if(target.Contains((byte)0))throw new InvalidDataException("NUL in symbolic link.");
+        return target;
+    }
+    public Ext4XattrInventory ReadInlineXattrs(uint number)
+    {
+        byte[] raw=RawInode(number);
+        ulong external=U32(raw,104);if(wide)external|=(ulong)U16(raw,118)<<32;
+        if(external>=info.BlockCount)throw new InvalidDataException("Invalid external xattr block.");
+        var entries=new List<Ext4Xattr>();
+        if(raw.Length==128)return new(entries.AsReadOnly(),external!=0);
+        int extra=U16(raw,128);
+        if(extra==0)return new(entries.AsReadOnly(),external!=0);
+        if(extra<4||extra%4!=0||128+extra>raw.Length)throw new InvalidDataException("Invalid inode extra size.");
+        int header=128+extra;
+        if(header==raw.Length)return new(entries.AsReadOnly(),external!=0);
+        if(raw.Length-header<4)throw new InvalidDataException("Truncated xattr header.");
+        if(U32(raw,header)==0)return new(entries.AsReadOnly(),external!=0);
+        if(U32(raw,header)!=0xea020000)throw new InvalidDataException("Invalid inline xattr magic.");
+        int origin=header+4,pos=origin;
+        var ranges=new List<(int Start,int End)>();
+        var names=new HashSet<(byte,string)>();
+        while(true)
+        {
+            if(raw.Length-pos<4)throw new InvalidDataException("Missing xattr terminator.");
+            if(U32(raw,pos)==0){pos+=4;break;}
+            if(raw.Length-pos<16)throw new InvalidDataException("Truncated xattr entry.");
+            int nameLength=raw[pos];byte index=raw[pos+1];int offset=U16(raw,pos+2);
+            uint externalInode=U32(raw,pos+4),valueSize=U32(raw,pos+8);
+            int next=pos+((16+nameLength+3)&~3);
+            if(next>raw.Length)throw new InvalidDataException("Invalid xattr name.");
+            string name=Convert.ToHexStringLower(raw.AsSpan(pos+16,nameLength));
+            if(!names.Add((index,name)))throw new InvalidDataException("Duplicate xattr.");
+            if(externalInode!=0)throw new NotSupportedException("External xattr value inode.");
+            int start=origin+offset;
+            if(valueSize>0)
+            {
+                if(offset%4!=0||start>raw.Length||valueSize>raw.Length-start)throw new InvalidDataException("Invalid xattr value.");
+                ranges.Add((start,start+(int)valueSize));
+            }
+            entries.Add(new(index,name,valueSize==0?"":Convert.ToBase64String(raw.AsSpan(start,(int)valueSize))));
+            pos=next;
+        }
+        if(ranges.Any(x=>x.Start<pos))throw new InvalidDataException("Xattr value overlaps entries.");
+        var sorted=ranges.OrderBy(x=>x.Start).ToArray();
+        for(int i=1;i<sorted.Length;i++)if(sorted[i].Start<sorted[i-1].End)throw new InvalidDataException("Overlapping xattr values.");
+        return new(entries.AsReadOnly(),external!=0);
     }
     public IReadOnlyList<Ext4DirectoryEntry> ListDirectory(uint number=2,CancellationToken token=default)
     {

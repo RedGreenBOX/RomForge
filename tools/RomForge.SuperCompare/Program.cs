@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var treeCompare = args.Length > 0 && args[0] == "fs-compare";
+var imageProps = args.Length > 0 && args[0] == "image-props";
+var extXattrs = args.Length > 0 && args[0] == "ext-xattrs";
 var portPlan = args.Length > 0 && args[0] == "port-plan";
 var propInspect = args.Length > 0 && args[0] == "prop-inspect";
 var kernelInspect = args.Length > 0 && args[0] == "kernel-inspect";
@@ -21,7 +24,10 @@ var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = portPlan ? args.Length == 5
+var valid = treeCompare ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : imageProps ? args.Length == 2
+    : extXattrs ? args.Length == 3 && uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : portPlan ? args.Length == 5
     : propInspect || kernelInspect ? args.Length == 2
     : vintfInspect || elfInspect || contextsInspect ? args.Length == 2
     : fstabInspect ? args.Length == 2
@@ -54,6 +60,9 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare prop-inspect BUILD.prop");
     Console.Error.WriteLine("       RomForge.SuperCompare kernel-inspect KERNEL.config");
     Console.Error.WriteLine("       RomForge.SuperCompare port-plan PROFILE.json BASE_DIR DONOR_DIR STOCK_DIR");
+    Console.Error.WriteLine("       RomForge.SuperCompare fs-compare BASE.img DONOR.img STOCK.img MAX_HASH_BYTES_PER_IMAGE");
+    Console.Error.WriteLine("       RomForge.SuperCompare image-props SYSTEM.img");
+    Console.Error.WriteLine("       RomForge.SuperCompare ext-xattrs RAW.img INODE");
     return 2;
 }
 
@@ -66,6 +75,22 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (treeCompare || imageProps || extXattrs)
+    {
+        using var first=File.OpenRead(args[1]);
+        object report;
+        if(treeCompare)
+        {
+            using var donor=File.OpenRead(args[2]);using var stock=File.OpenRead(args[3]);
+            long limit=long.Parse(args[4],CultureInfo.InvariantCulture);
+            report=ImageTreeComparer.Compare(new VirtualImageReader(first).Inventory(limit,cancellation.Token),
+                new VirtualImageReader(donor).Inventory(limit,cancellation.Token),new VirtualImageReader(stock).Inventory(limit,cancellation.Token));
+        }
+        else if(imageProps)report=new VirtualImageReader(first).ReadBuildProperties(cancellation.Token);
+        else report=new Ext4Reader(first).ReadInlineXattrs(uint.Parse(args[2],CultureInfo.InvariantCulture));
+        Console.WriteLine(JsonSerializer.Serialize(report,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return 0;
+    }
     if (portPlan || propInspect || kernelInspect)
     {
         object report;

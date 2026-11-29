@@ -87,6 +87,16 @@ public sealed class ErofsFlatReader
         }
         return result.AsReadOnly();
     }
+    public byte[] ReadSymbolicLink(ulong nid)
+    {
+        var inode=ReadInode(nid);
+        if((inode.Mode&0xf000)!=0xa000||inode.Size==0||inode.Size>4096)
+            throw new InvalidDataException("Invalid symbolic link.");
+        var target=new byte[(int)inode.Size];
+        ReadFlat(inode,0,target);
+        if(target.Contains((byte)0))throw new InvalidDataException("NUL in symbolic link.");
+        return target;
+    }
     private void ReadFlat(ErofsInode inode,ulong position,Span<byte> data)
     {
         if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Compressed or chunked inode data is not implemented.");

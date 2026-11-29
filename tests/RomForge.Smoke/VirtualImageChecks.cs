@@ -1,0 +1,50 @@
+using System.Buffers.Binary;
+using RomForge.Core;
+internal static class VirtualImageChecks
+{
+    static void W16(byte[] b,int p,ushort v)=>BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(p),v);
+    static void W32(byte[] b,int p,uint v)=>BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(p),v);
+    static void W64(byte[] b,int p,ulong v)=>BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(p),v);
+    static void Check(bool ok){if(!ok)throw new Exception("Virtual image assertion failed.");}
+    static void Reject<T>(Action a)where T:Exception{try{a();}catch(T){return;}throw new Exception("Expected "+typeof(T).Name);}
+    static byte[] Erofs(byte value)
+    {
+        byte[] img=new byte[16384];W32(img,1024,0xe0f5e1e2);img[1036]=12;W64(img,1040,3);
+        W32(img,1060,4);W32(img,1064,1);
+        W16(img,4100,0x41ed);W32(img,4104,38);W32(img,4112,2);
+        int file=4128;W16(img,file,4);W16(img,file+4,0x81a4);W32(img,file+8,3);
+        img[file+32]=(byte)'a';img[file+33]=(byte)'=';img[file+34]=value;
+        int link=4192;W16(img,link,4);W16(img,link+4,0xa1ff);W32(img,link+8,3);"abc"u8.CopyTo(img.AsSpan(link+32));
+        W64(img,8192,1);W16(img,8200,24);img[8202]=1;
+        W64(img,8204,3);W16(img,8212,34);img[8214]=7;
+        "build.prop"u8.CopyTo(img.AsSpan(8216));"link"u8.CopyTo(img.AsSpan(8226));
+        return img;
+    }
+    public static void Run()
+    {
+        var fs=new VirtualImageReader(new MemoryStream(Erofs((byte)'b')));
+        Check(fs.Find("/build.prop")?.Type==0x8000&&fs.Find("/missing")==null);
+        Check(fs.ReadBuildProperties().Properties.Get("a")=="b");
+        Check(fs.ReadLink(fs.Find("/link")!).SequenceEqual("abc"u8.ToArray()));
+        Reject<NotSupportedException>(()=>fs.Find("/link/child"));
+        Reject<ArgumentException>(()=>fs.Find("/../build.prop"));
+        var a=fs.Inventory(100);
+        Check(a.TraversalComplete&&a.Entries.Count==3&&a.Entries.Count(x=>x.Sha256!=null)==2);
+        var zero=fs.Inventory(0);Check(zero.Entries.Count(x=>x.ContentStatus=="hash-budget")==2);
+        var b=new VirtualImageReader(new MemoryStream(Erofs((byte)'c'))).Inventory(100);
+        var diff=ImageTreeComparer.Compare(a,b,a);
+        Check(diff.Differences.Single(x=>x.Path=="/build.prop").Status=="content-difference");
+        Check(ImageTreeComparer.Compare(zero,b,a).Differences.Single(x=>x.Path=="/build.prop").Status=="content-unknown");
+        // 256-byte EXT inode with a fast symlink and one inline security xattr.
+        byte[] ext=new byte[16*1024];W16(ext,1080,0xef53);W32(ext,1024,16);W32(ext,1028,16);W32(ext,1044,1);
+        W32(ext,1056,16);W32(ext,1064,16);W32(ext,1100,1);W16(ext,1112,256);W32(ext,2056,3);
+        int inode=3072+256;W16(ext,inode,0xa1ff);W32(ext,inode+4,3);"abc"u8.CopyTo(ext.AsSpan(inode+40));
+        W16(ext,inode+128,32);W32(ext,inode+160,0xea020000);int origin=inode+164;
+        ext[origin]=7;ext[origin+1]=6;W16(ext,origin+2,80);W32(ext,origin+8,4);"selinux"u8.CopyTo(ext.AsSpan(origin+16));"test"u8.CopyTo(ext.AsSpan(origin+80));
+        var reader=new Ext4Reader(new MemoryStream(ext));
+        Check(reader.ReadSymbolicLink(2).SequenceEqual("abc"u8.ToArray()));
+        var xattr=reader.ReadInlineXattrs(2);Check(xattr.Inline.Single().NamespaceIndex==6&&xattr.Inline.Single().ValueBase64=="dGVzdA=="&&!xattr.ExternalBlockPresent);
+        W16(ext,origin+2,4);Reject<InvalidDataException>(()=>reader.ReadInlineXattrs(2));
+        Console.WriteLine("12 virtual filesystem checks passed");
+    }
+}

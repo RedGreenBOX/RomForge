@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace RomForge.Core;
 
 public sealed record PortImage(string Name,long Bytes,string Sha256,ImageKind Kind);
-public sealed record PortSource(string Role,string Directory,BuildProperties? Properties,IReadOnlyList<PortImage> Images);
+public sealed record PortSource(string Role,string Directory,BuildProperties? Properties,IReadOnlyList<PortImage> Images,string? PropertyOrigin=null,string? PropertyError=null);
 public sealed record PortCandidate(string Partition,string Role,string Status,string Reason,PortImage? Image);
 public sealed record PortIssue(string Severity,string Code,string Message);
 public sealed record PortAnalysis(string Status,bool FlashEnabled,PortProfile Profile,IReadOnlyList<PortSource> Sources,
@@ -33,7 +33,7 @@ public static class PortPlanner
         }
         foreach(var s in sources)
         {
-            if(s.Properties==null)Issue("missing-properties",s.Role+": provide independently extracted build.prop.");
+            if(s.Properties==null)Issue("missing-properties",s.Role+": "+(s.PropertyError??"provide independently extracted build.prop."));
             else if(s.Properties.Conflicts.Count>0||s.Properties.UnresolvedDirectives.Count>0)
                 Issue("ambiguous-properties",s.Role+": conflicting properties or unresolved imports.");
             if(s.Images.Count==0)Issue("empty-source",s.Role+": no extracted partition images.");
@@ -86,12 +86,12 @@ public static class PortPlanner
         if(!Directory.Exists(dir))throw new DirectoryNotFoundException(dir);
         for(DirectoryInfo? d=new(dir);d!=null;d=d.Parent)
             if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked source directory.");
-        BuildProperties? props=null;
+        BuildProperties? props=null;string? propertyOrigin=null,propertyError=null;
         string prop=Path.Combine(dir,"build.prop");
         if(File.Exists(prop))
         {
             if((File.GetAttributes(prop)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked build.prop.");
-            using var reader=File.OpenText(prop);props=BuildPropertyReader.Read(reader);
+            using var reader=File.OpenText(prop);props=BuildPropertyReader.Read(reader);propertyOrigin="external build.prop";
         }
         var images=new List<PortImage>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);int scanned=0;
         foreach(string path in Directory.EnumerateFiles(dir))
@@ -110,7 +110,18 @@ public static class PortPlanner
             input.Position=0;var digest=await SHA256.HashDataAsync(input,token);
             if(input.Length!=length)throw new InvalidDataException("Image changed during analysis.");
             images.Add(new(name,length,Convert.ToHexStringLower(digest),kind));
+            if(props==null&&name.Equals("system",StringComparison.OrdinalIgnoreCase)&&kind is ImageKind.Ext4 or ImageKind.Erofs)
+            {
+                try
+                {
+                    var fs=new VirtualImageReader(input);
+                    var evidence=fs.ReadBuildProperties(token);
+                    props=evidence.Properties;propertyOrigin=name+".img:"+evidence.Path;
+                }
+                catch(Exception e) when(e is InvalidDataException or NotSupportedException or EndOfStreamException or System.Text.DecoderFallbackException or FileNotFoundException)
+                {propertyError="Automatic build.prop read failed: "+e.Message;}
+            }
         }
-        return new(role,dir,props,images.OrderBy(x=>x.Name,StringComparer.Ordinal).ToArray());
+        return new(role,dir,props,images.OrderBy(x=>x.Name,StringComparer.Ordinal).ToArray(),propertyOrigin,propertyError);
     }
 }
