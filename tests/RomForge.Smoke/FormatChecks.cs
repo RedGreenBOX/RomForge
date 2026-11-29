@@ -42,6 +42,11 @@ internal static class FormatChecks
         Assert(diff.MissingMetadata.SequenceEqual(new[]{"system/bin/new"})&&diff.RemovedPaths.SequenceEqual(new[]{"system/bin/tool"}));
         Reject(()=>FsConfig.Read(new StringReader("../escape 0 0 0755")));
         Reject(()=>FsConfig.Read(new StringReader("a 0 0 0755\na 0 0 0755")));
-        Console.WriteLine("12 format checks passed");
+        var overflow=new byte[16384];var huge=overflow.AsSpan(4096,52);
+        BinaryPrimitives.WriteUInt32LittleEndian(huge,0x616c4467);BinaryPrimitives.WriteUInt32LittleEndian(huge[4..],52);
+        BinaryPrimitives.WriteUInt32LittleEndian(huge[40..],0xfffffe00);BinaryPrimitives.WriteUInt32LittleEndian(huge[44..],uint.MaxValue);BinaryPrimitives.WriteUInt32LittleEndian(huge[48..],4096);
+        SHA256.HashData(huge).CopyTo(huge[8..]);Reject(()=>SuperGeometryReader.Read(new MemoryStream(overflow)));
+        Assert(expanded.Crc32==0x88299e9u); // independent fixture CRC replaced below
+        Console.WriteLine("14 format checks passed");
     }
 }
