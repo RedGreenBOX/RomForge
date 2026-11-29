@@ -4,10 +4,14 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using RomForge.Core;
 
+var import = args.Length > 0 && args[0] == "import";
+var payload = args.Length > 0 && args[0] == "payload-extract";
 var inspect = args.Length is > 0 and < 4 && args[0] == "inspect";
 var extract = args.Length > 0 && args[0] == "extract";
 var compare = args.Length is 4 or 5 && args[0] == "compare";
-var valid = inspect ? args.Length is 2 or 3 && IsSlot(args, 2)
+var valid = import ? args.Length == 4 && long.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : payload ? args.Length == 5 && long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+    : inspect ? args.Length is 2 or 3 && IsSlot(args, 2)
     : extract ? args.Length >= 4 && (args[3] != "--slot" || args.Length >= 6 && IsSlot(args, 4))
     : args.Length is 4 or 5 && IsSlot(args, 4);
 if (!valid)
@@ -16,6 +20,8 @@ if (!valid)
     Console.Error.WriteLine("       RomForge.SuperCompare STOCK.img REBUILT.img TOOL_DIR REPORT.json [SLOT] (legacy)");
     Console.Error.WriteLine("       RomForge.SuperCompare inspect SUPER.img [SLOT]");
     Console.Error.WriteLine("       RomForge.SuperCompare extract SUPER.img OUTPUT_DIR [--slot N] PARTITION [...]");
+    Console.Error.WriteLine("       RomForge.SuperCompare import ROM.zip|ROM.tgz|payload.bin|IMAGE.img OUTPUT_DIR MAX_BYTES");
+    Console.Error.WriteLine("       RomForge.SuperCompare payload-extract payload.bin PARTITION OUTPUT.img MAX_BYTES");
     return 2;
 }
 
@@ -28,6 +34,20 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
+    if (import)
+    {
+        var result = await RomArchiveImporter.ImportAsync(args[1], args[2],
+            long.Parse(args[3], CultureInfo.InvariantCulture), cancellation.Token);
+        Console.WriteLine($"Imported {result.Files.Count} file(s) to {result.Directory}");
+        return 0;
+    }
+    if (payload)
+    {
+        var result = PayloadReader.ExtractFile(args[1], args[3], args[2],
+            long.Parse(args[4], CultureInfo.InvariantCulture), cancellation.Token);
+        Console.WriteLine(JsonSerializer.Serialize(result));
+        return 0;
+    }
     if (inspect)
     {
         var slotNumber = args.Length == 3 ? uint.Parse(args[2], CultureInfo.InvariantCulture) : 0;

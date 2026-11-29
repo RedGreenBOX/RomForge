@@ -6,6 +6,7 @@ The core smoke tests and standalone SuperCompare CLI are available. Windows dev 
 - [ ] 4. Native format probing and fixture tests, verified tool registry, safe process runner.
 - [ ] 5. ZIP/TAR/payload/Sparse/Super extraction with resumable cache.
   - The dev CLI can inspect and compare RAW/Sparse Super images and extract selected partitions without external tools.
+  - Full OTA subset extraction and bounded ZIP/TAR/TGZ image import are implemented; newest import checks pending CI. Nested archives, resumable cache and broader payload operations remain open.
 - [ ] 6. EROFS/EXT4 workspace and metadata-preserving roundtrip.
 - [ ] 7. Boot/DTBO, device and ROM profiles, stock firmware inventory.
 - [ ] 8. HAL/VINTF, ABI and SELinux compatibility diagnostics.
