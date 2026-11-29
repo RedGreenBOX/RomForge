@@ -1,11 +1,8 @@
 using System.Buffers.Binary;
 namespace RomForge.Core;
-
 public enum ImageKind { Unknown, Payload, Sparse, Ext4, Erofs, Boot, VendorBoot, Super, Zip, Gzip }
-
 public static class ImageProbe
 {
-    // A signature is a format hint, never proof of integrity or compatibility.
     public static ImageKind Identify(ReadOnlySpan<byte> bytes)
     {
         if (bytes.StartsWith("CrAU"u8)) return ImageKind.Payload;
@@ -19,15 +16,19 @@ public static class ImageProbe
         if (bytes.Length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) return ImageKind.Gzip;
         return ImageKind.Unknown;
     }
-
     public static async Task<ImageKind> IdentifyFileAsync(string path, CancellationToken cancellationToken = default)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 16384, FileOptions.Asynchronous | FileOptions.SequentialScan);
         var header = new byte[12288];
-        var length = await stream.ReadAtLeastAsync(header, header.Length, throwIfEndOfStream: false, cancellationToken: cancellationToken);
+        int length = 0;
+        while (length < header.Length)
+        {
+            int read = await stream.ReadAsync(header.AsMemory(length), cancellationToken);
+            if (read == 0) break;
+            length += read;
+        }
         return Identify(header.AsSpan(0, length));
     }
-
     private static bool Magic32(ReadOnlySpan<byte> bytes, int offset, uint expected) =>
         bytes.Length >= offset + 4 && BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]) == expected;
 }

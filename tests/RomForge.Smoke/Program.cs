@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using RomForge.Core;
-
 static void Check(byte[] data, ImageKind expected)
 {
     var result = ImageProbe.Identify(data);
@@ -25,4 +24,25 @@ Check(Magic(0, 0x06054b50), ImageKind.Zip);
 Check([0x1f,0x8b], ImageKind.Gzip);
 Check([], ImageKind.Unknown);
 Check([0x3a,0xff,0x26], ImageKind.Unknown);
-Console.WriteLine("13 signature checks passed");
+var path = Path.GetTempFileName();
+try
+{
+    await File.WriteAllBytesAsync(path, "CrAU"u8.ToArray());
+    if (await ImageProbe.IdentifyFileAsync(path) != ImageKind.Payload) throw new Exception("Short file probe failed.");
+    await File.WriteAllBytesAsync(path, []);
+    if (await ImageProbe.IdentifyFileAsync(path) != ImageKind.Unknown) throw new Exception("Empty file probe failed.");
+    try
+    {
+        await ToolRunner.RunAsync(new ToolSpec("relative.exe", new string('0',64)), [], Path.GetTempPath());
+        throw new Exception("Relative executable unexpectedly accepted.");
+    }
+    catch (ArgumentException) { }
+    try
+    {
+        await ToolRunner.RunAsync(new ToolSpec(path, "invalid"), [], Path.GetTempPath());
+        throw new Exception("Invalid digest unexpectedly accepted.");
+    }
+    catch (ArgumentException) { }
+}
+finally { File.Delete(path); }
+Console.WriteLine("17 smoke checks passed");
