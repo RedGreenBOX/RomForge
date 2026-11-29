@@ -44,6 +44,15 @@ jobs:
           Get-ChildItem dev/*.exe | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content -Encoding ascii dev/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: RomForge-CLI-dev
+          path: |
+            dev/*.exe
+            dev/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
       - name: Publish rolling prerelease
         if: github.ref == 'refs/heads/main'
         env:
