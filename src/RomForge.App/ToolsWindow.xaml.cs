@@ -126,19 +126,35 @@ public sealed partial class ToolsWindow : Window
         }
         catch(Exception error){Error(error);}
     }
-    private sealed record EditRequest(string Source,string Kind,string Key,string Mount,string Expected,string Replacement);
+    private sealed record EditRequest(string Source,string Kind,string Key,string Mount,string Expected,string Replacement,string VirtualPath,string MaxGiB);
     private EditRequest CaptureEdit()=>new(Required(ConfigPath.Text),ConfigKind.SelectedIndex==0?"build.prop":"fstab",
-        EditKey.Text.Trim(),EditMount.Text.Trim(),EditExpected.Text,EditReplacement.Text);
+        EditKey.Text.Trim(),EditMount.Text.Trim(),EditExpected.Text,EditReplacement.Text,WorkspaceVirtualPath.Text.Trim(),WorkspaceBudget.Text.Trim());
     private static TextEditPreview Preview(EditRequest r,CancellationToken t)=>AndroidTextEditor.Preview(r.Source,r.Kind,
         r.Kind=="build.prop"?new[]{new PropertyChange(r.Key,r.Expected,r.Replacement)}:null,
         r.Kind=="fstab"?new[]{new FstabChange(r.Key,r.Mount,r.Expected,r.Replacement)}:null,t);
+    private WorkspaceTextPreview? workspacePreview;
     private EditRequest? previewRequest;
     private TextEditPreview? preview;
     private async void PreviewConfig(object sender,RoutedEventArgs e)
     {
         try
         {
-            var r=CaptureEdit();preview=null;previewRequest=null;
+            var r=CaptureEdit();preview=null;previewRequest=null;workspacePreview=null;
+            if(r.VirtualPath.Length!=0)
+            {
+                ulong gib=Number(r.MaxGiB);
+                if(gib is <1 or >1024)throw new ArgumentException("Лимит рабочей области: 1–1024 ГиБ.");
+                await Run(t=>WorkspaceTextEditor.Preview(r.Source,r.VirtualPath,r.Kind,
+                    r.Kind=="build.prop"?new[]{new PropertyChange(r.Key,r.Expected,r.Replacement)}:null,
+                    r.Kind=="fstab"?new[]{new FstabChange(r.Key,r.Mount,r.Expected,r.Replacement)}:null,
+                    checked((long)gib*1024*1024*1024),t),p=>
+                {
+                    workspacePreview=p;previewRequest=r;preview=p.Text;
+                    ConfigReport.Text=Show(p.Recipe)+"\n\nДо:\n"+p.Text.Original+"\n\nПосле:\n"+p.Text.Edited;
+                    if(ConfigReport.Text.Length>512*1024)ConfigReport.Text=ConfigReport.Text[..(512*1024)]+"\n…";
+                });
+                return;
+            }
             await Run(t=>Preview(r,t),p=>
             {
                 previewRequest=r;preview=p;
@@ -158,7 +174,8 @@ public sealed partial class ToolsWindow : Window
         try
         {
             var p=CurrentPreview();string path=Required(ConfigOutput.Text);
-            await Run(t=>{t.ThrowIfCancellationRequested();AndroidTextEditor.SaveRecipe(path,p);return path;},r=>ConfigReport.Text="Рецепт: "+r);
+            var w=workspacePreview;
+            await Run(t=>{t.ThrowIfCancellationRequested();if(w!=null)WorkspaceTextEditor.SaveRecipe(path,w);else AndroidTextEditor.SaveRecipe(path,p);return path;},r=>ConfigReport.Text="Рецепт: "+r);
         }
         catch(Exception error){Error(error);}
     }
@@ -167,7 +184,9 @@ public sealed partial class ToolsWindow : Window
         try
         {
             var p=CurrentPreview();string source=previewRequest!.Source,path=Required(ConfigOutput.Text);
-            await Run(t=>AndroidTextEditor.Apply(source,path,p.Recipe,t),r=>ConfigReport.Text=Show(r));
+            var w=workspacePreview;
+            if(w!=null)await Run(t=>WorkspacePatchExecutor.Apply(source,path,w.Recipe,t),r=>ConfigReport.Text=Show(r));
+            else await Run(t=>AndroidTextEditor.Apply(source,path,p.Recipe,t),r=>ConfigReport.Text=Show(r));
         }
         catch(Exception error){Error(error);}
     }

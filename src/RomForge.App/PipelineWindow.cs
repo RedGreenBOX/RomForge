@@ -1,0 +1,161 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+using System.Globalization;
+using System.Text.Json;
+using RomForge.Core;
+namespace RomForge.App;
+
+/// <summary>Native editor for tool registry and explicit multi-partition pipeline drafts.</summary>
+public sealed class PipelineWindow : Window
+{
+    private readonly StackPanel form=new(){Spacing=8};
+    private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
+    private readonly TextBox report=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=180};
+    private readonly Button cancel=new(){Content="Отмена",IsEnabled=false};
+    private readonly Dictionary<string,(TextBox Path,TextBox Hash)> tools=new(StringComparer.Ordinal);
+    private readonly List<PipelineJobDraft> jobs=new();
+    private readonly ListView list=new(){SelectionMode=ListViewSelectionMode.Single,MaxHeight=180,DisplayMemberPath="Partition"};
+    private readonly TextBox registryPath,super,slot,superLimit,reserve,total,partition,workspace,mount,contentLimit,imageLimit,patch,output,recipePath;
+    private readonly ComboBox format=new(){ItemsSource=new[]{"erofs","ext4"},SelectedIndex=0,Header="Формат"};
+    private readonly ComboBox compression=new(){ItemsSource=new[]{"none","lz4","lz4hc"},SelectedIndex=1,Header="Сжатие"};
+    private CancellationTokenSource? running;private bool closed,picking;
+    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
+    public PipelineWindow()
+    {
+        Title="RomForge — инструменты и Pipeline";AppWindow.Resize(new Windows.Graphics.SizeInt32(1050,900));
+        var root=new Grid{Padding=new Thickness(20),RowSpacing=10};
+        root.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
+        root.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        root.Children.Add(new TextBlock{Text="Менеджер инструментов и сборка Super",FontSize=26});
+        var scroll=new ScrollViewer{Content=form};Grid.SetRow(scroll,1);root.Children.Add(scroll);
+        var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12};
+        bottom.Children.Add(cancel);bottom.Children.Add(status);Grid.SetRow(bottom,2);root.Children.Add(bottom);
+        Content=root;cancel.Click+=(_,_)=>running?.Cancel();Closed+=(_,_)=>{closed=true;running?.Cancel();};
+        Heading("1. Реестр внешних инструментов");
+        foreach(string id in new[]{"mkfs.erofs","mke2fs","e2fsdroid"})
+        {
+            var exe=Field(id+" — абсолютный путь EXE");var hash=Field("Ожидаемый SHA-256 (из доверенного источника)");
+            tools.Add(id,(exe,hash));Button("Выбрать "+id,async()=>await Pick(exe,false));
+        }
+        registryPath=Field("Путь JSON-реестра");
+        Button("Загрузить реестр",()=>Try(()=>LoadRegistry()));
+        Button("Проверить SHA-256",async()=>{try{var registry=Registry();await Run(t=>registry.Verify(t),Show);}catch(Exception e){status.Text=e.Message;}});
+        Button("Сохранить новый реестр",()=>Try(()=>{Registry().SaveNew(Absolute(registryPath));status.Text="Реестр сохранён";}));
+        Heading("2. Исходный Super и лимиты");
+        super=Field("RAW Super");Button("Выбрать Super",async()=>await Pick(super,false));
+        slot=Field("Слот","0");superLimit=Field("Лимит Super, ГиБ","32");reserve=Field("Резерв, МиБ","1024");
+        total=Field("Суммарный лимит содержимого, ГиБ","32");
+        Heading("3. Разделы для пересборки");
+        partition=Field("Точное имя раздела (например system_a)");
+        workspace=Field("Папка рабочей области");Button("Выбрать workspace",async()=>await Pick(workspace,true));
+        mount=Field("Точка монтирования","/system");form.Children.Add(format);form.Children.Add(compression);
+        contentLimit=Field("Лимит содержимого, ГиБ","8");imageLimit=Field("Лимит образа, МиБ","4096");
+        patch=Field("Необязательный JSON-рецепт workspace-patch");
+        Button("Добавить раздел",()=>Try(AddJob));form.Children.Add(list);
+        Button("Удалить выбранный раздел",()=>Try(()=>{if(list.SelectedItem is PipelineJobDraft j){jobs.Remove(j);RefreshJobs();}}));
+        Heading("4. Предпросмотр, экспорт и запуск");
+        recipePath=Field("Новый JSON-файл Pipeline-рецепта");
+        output=Field("Новая выходная папка");
+        Button("Сформировать предпросмотр",async()=>await Generate(false,false));
+        Button("Сохранить новый рецепт",async()=>await Generate(true,false));
+        Button("Собрать экспериментальный Super",async()=>await Generate(false,true));
+        form.Children.Add(report);status.Text="Укажите проверенные инструменты и рабочие области.";
+    }
+    private void Heading(string text)=>form.Children.Add(new TextBlock{Text=text,FontSize=18,Margin=new Thickness(0,12,0,0)});
+    private TextBox Field(string header,string value="")
+    {var t=new TextBox{Header=header,Text=value};form.Children.Add(t);return t;}
+    private void Button(string label,Action action)
+    {var b=new Button{Content=label};b.Click+=(_,_)=>{if(running==null&&!picking)action();};form.Children.Add(b);}
+    private static string Absolute(TextBox box)
+    {
+        string s=box.Text.Trim();if(!Path.IsPathFullyQualified(s))throw new ArgumentException("Укажите абсолютный путь: "+box.Header);
+        return Path.GetFullPath(s);
+    }
+    private static long Units(TextBox box,long unit)
+    {
+        if(!long.TryParse(box.Text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out long n)||n<0)
+            throw new ArgumentException("Некорректный лимит: "+box.Header);
+        return checked(n*unit);
+    }
+    private ToolRegistry Registry()=>ToolRegistry.Validate(new(1,tools.Where(x=>x.Value.Path.Text.Trim().Length!=0||x.Value.Hash.Text.Trim().Length!=0)
+        .Select(x=>new RegisteredTool(x.Key,new(Absolute(x.Value.Path),x.Value.Hash.Text.Trim()))).ToArray()));
+    private void LoadRegistry()
+    {
+        var r=ToolRegistry.ReadFile(Absolute(registryPath));
+        foreach(var p in tools.Values){p.Path.Text="";p.Hash.Text="";}
+        foreach(var t in r.Tools){tools[t.Id].Path.Text=t.Spec.Executable;tools[t.Id].Hash.Text=t.Spec.Sha256;}
+        status.Text="Реестр загружен; проверьте SHA-256.";
+    }
+    private void AddJob()
+    {
+        string name=partition.Text.Trim();
+        if(jobs.Count>=32||jobs.Any(x=>x.Partition==name)||name.Length==0)throw new ArgumentException("Проверьте имя и количество разделов.");
+        jobs.Add(new(name,Absolute(workspace),(string)format.SelectedItem,mount.Text.Trim(),Units(contentLimit,1L<<30),
+            Units(imageLimit,1L<<20),(string)compression.SelectedItem,string.IsNullOrWhiteSpace(patch.Text)?null:Absolute(patch)));
+        RefreshJobs();status.Text="Раздел добавлен. Для изменения удалите его и добавьте снова.";
+    }
+    private void RefreshJobs()=>list.ItemsSource=jobs.ToArray();
+    private void Try(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}
+    private async Task Pick(TextBox target,bool folder)
+    {
+        picking=true;form.IsEnabled=false;
+        try
+        {
+            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if(folder)
+            {
+                var p=new FolderPicker();p.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(p,hwnd);
+                var item=await p.PickSingleFolderAsync();if(!closed&&item!=null)target.Text=item.Path;
+            }
+            else
+            {
+                var p=new FileOpenPicker();p.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(p,hwnd);
+                var item=await p.PickSingleFileAsync();if(!closed&&item!=null)target.Text=item.Path;
+            }
+        }
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+        finally{picking=false;if(!closed)form.IsEnabled=true;}
+    }
+    private void Show(object value)
+    {
+        string s=JsonSerializer.Serialize(value,Json);report.Text=s.Length<=512*1024?s:s[..(512*1024)]+"\n…";
+    }
+    private async Task Run<T>(Func<CancellationToken,T> action,Action<T> display)
+    {
+        if(running!=null||picking)return;
+        using var cts=new CancellationTokenSource();running=cts;form.IsEnabled=false;cancel.IsEnabled=true;
+        status.Text="Выполняется…";
+        try{var value=await Task.Run(()=>action(cts.Token),cts.Token);if(!closed){display(value);status.Text="Готово. Не для прошивки.";}}
+        catch(OperationCanceledException){if(!closed)status.Text="Отменено";}
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+        finally{running=null;if(!closed){form.IsEnabled=true;cancel.IsEnabled=false;}}
+    }
+    private async Task Generate(bool save,bool execute)
+    {
+        try
+        {
+            if(!uint.TryParse(slot.Text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out uint n))throw new ArgumentException("Некорректный слот.");
+            var registry=Registry();
+            var draft=new PipelineDraft(Absolute(super),n,Units(superLimit,1L<<30),(ulong)Units(reserve,1L<<20),
+                Units(total,1L<<30),jobs.ToArray());
+            string? destination=save?Absolute(recipePath):execute?Absolute(output):null;
+            if(execute)
+            {
+                var dialog=new ContentDialog{Title="Экспериментальная сборка",Content="Собрать новый Super из выбранных рабочих областей? Результат не разрешён к прошивке.",PrimaryButtonText="Собрать",CloseButtonText="Отмена",XamlRoot=form.XamlRoot};
+                picking=true;
+                try{if(await dialog.ShowAsync()!=ContentDialogResult.Primary||closed)return;}
+                finally{picking=false;}
+            }
+            await Run<object>(t=>
+            {
+                var preview=PipelineRecipeGenerator.Generate(draft,registry,t);
+                if(save){t.ThrowIfCancellationRequested();PipelineRecipeGenerator.SaveRecipe(destination!,preview);}
+                if(execute)return PortPipelineExecutor.RunAsync(draft.SourceSuper,destination!,preview.Recipe,t).GetAwaiter().GetResult();
+                return preview;
+            },Show);
+        }
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+    }
+}

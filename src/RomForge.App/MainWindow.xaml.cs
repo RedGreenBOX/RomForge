@@ -11,11 +11,17 @@ public sealed partial class MainWindow : Window
     private bool closed;
     private ProjectWindow? wizard;
     private ToolsWindow? tools;
+    private PipelineWindow? pipeline;
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1000,850));
         Closed+=(_,_)=>{closed=true;running?.Cancel();};
+    }
+    private void OpenPipeline(object sender,RoutedEventArgs e)
+    {
+        if(pipeline==null){pipeline=new PipelineWindow();pipeline.Closed+=(_,_)=>pipeline=null;}
+        pipeline.Activate();
     }
     private void OpenTools(object sender,RoutedEventArgs e)
     {

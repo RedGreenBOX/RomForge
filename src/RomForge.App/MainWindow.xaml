@@ -11,7 +11,7 @@
         </Grid.RowDefinitions>
         <StackPanel Spacing="4">
             <TextBlock Text="RomForge" Style="{StaticResource TitleTextBlockStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Мастер портирования / проекты" Click="OpenWizard"/><Button Content="Инструменты IMG / Super" Click="OpenTools"/></StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Мастер портирования / проекты" Click="OpenWizard"/><Button Content="Инструменты IMG / Super" Click="OpenTools"/><Button Content="Pipeline / инструменты" Click="OpenPipeline"/></StackPanel>
             <TextBlock Text="Android ROM engineering · POCO F7 / onyx" Opacity="0.7"/>
             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                 Title="Экспериментальный режим" Message="Подготовка образов без автоматической прошивки."/>

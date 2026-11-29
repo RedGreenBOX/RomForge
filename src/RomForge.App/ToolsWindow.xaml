@@ -35,12 +35,15 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox x:Name="ConfigPath" Header="Извлечённый текстовый файл"/>
+                        <TextBox x:Name="ConfigPath" Header="Текстовый файл или папка workspace"/>
                         <Button Grid.Column="1" Content="Обзор…" Tag="config" Click="Browse" VerticalAlignment="Bottom"/>
                     </Grid>
-                    <ComboBox Grid.Row="1" x:Name="ConfigKind" Header="Тип" SelectedIndex="0">
-                        <ComboBoxItem Content="build.prop"/><ComboBoxItem Content="fstab"/>
-                    </ComboBox>
+                    <Grid Grid.Row="1" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+                        <ComboBox x:Name="ConfigKind" Header="Тип" SelectedIndex="0"><ComboBoxItem Content="build.prop"/><ComboBoxItem Content="fstab"/></ComboBox>
+                        <TextBox Grid.Column="1" x:Name="WorkspaceVirtualPath" Header="Путь внутри workspace (пусто для обычного файла)"/>
+                        <TextBox Grid.Column="2" x:Name="WorkspaceBudget" Header="Лимит, ГиБ" Text="32"/>
+                    </Grid>
                     <Grid Grid.Row="2" ColumnSpacing="8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <TextBox x:Name="EditKey" Header="Ключ свойства / источник Fstab"/>
@@ -55,7 +58,7 @@
                     <TextBox Grid.Row="4" x:Name="ConfigReport" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
                     <Grid Grid.Row="5" ColumnSpacing="8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox x:Name="ConfigOutput" Header="Новый путь файла или JSON-рецепта"/>
+                        <TextBox x:Name="ConfigOutput" Header="Новый файл, папка workspace или рецепт"/>
                         <Button Grid.Column="1" Content="Рецепт" Click="SaveConfigRecipe" VerticalAlignment="Bottom"/>
                         <Button Grid.Column="2" Content="Сохранить копию" Click="ApplyConfig" VerticalAlignment="Bottom"/>
                     </Grid>
