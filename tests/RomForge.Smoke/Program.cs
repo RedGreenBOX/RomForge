@@ -72,7 +72,7 @@ static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;}
     ("port",PortChecks.Run),("virtual-image",Sync(VirtualImageChecks.Run)),
     ("patch-codec",Sync(PatchCodecChecks.Run)),("erofs",Sync(ErofsAdvancedChecks.Run)),
     ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
-    ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run)
+    ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run))
 ];
 if(args.Length==1&&args[0]=="--list")
 {

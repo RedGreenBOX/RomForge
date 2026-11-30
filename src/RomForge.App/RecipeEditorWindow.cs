@@ -1,0 +1,231 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+using RomForge.Core;
+namespace RomForge.App;
+
+internal sealed class RecipeEditorWindow : Window
+{
+    private sealed record Editor(FrameworkElement View,Func<JsonNode?> Read);
+    private readonly ComboBox templates=new(){Header="Тип рецепта",HorizontalAlignment=HorizontalAlignment.Stretch};
+    private readonly StackPanel form=new(){Spacing=12};
+    private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
+    private readonly Button save=new(){Content="Сохранить и использовать"};
+    private readonly ScrollViewer scroll;
+    private readonly string? original;
+    private readonly Action<string> completed;
+    private RecipeDefinition definition;
+    private Editor? editor;
+    private bool busy,closed,initializing=true;
+    private int controls;
+    private const int MaxControls=4096;
+    public RecipeEditorWindow(string id,string? path,Action<string> saved)
+    {
+        definition=RecipeEditorCatalog.For(id);original=path;completed=saved;
+        Title="RomForge — редактор рецептов";
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(940,840));
+        var root=new Grid{Padding=new Thickness(22),RowSpacing=12};
+        root.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
+        root.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        var top=new StackPanel{Spacing=8};
+        top.Children.Add(new TextBlock{Text="Редактор рецептов",FontSize=28,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold});
+        top.Children.Add(new TextBlock{Text="Заполните поля формы. Сохранение создаёт новый файл, не изменяя исходный рецепт.",TextWrapping=TextWrapping.Wrap});
+        foreach(var d in RecipeEditorCatalog.All)templates.Items.Add(new ComboBoxItem{Content=d.Title,Tag=d.Id});
+        templates.SelectedIndex=RecipeEditorCatalog.All.ToList().FindIndex(x=>x.Id==id);
+        templates.IsEnabled=false;
+        top.Children.Add(templates);
+        var commands=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
+        var open=new Button{Content="Открыть рецепт…"};
+        var example=new Button{Content="Загрузить пример"};
+        var empty=new Button{Content="Новый рецепт"};
+        commands.Children.Add(open);commands.Children.Add(example);commands.Children.Add(empty);top.Children.Add(commands);
+        root.Children.Add(top);
+        scroll=new ScrollViewer{Content=form,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);root.Children.Add(scroll);
+        var bottom=new StackPanel{Spacing=8};bottom.Children.Add(status);
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
+        var cancel=new Button{Content="Закрыть"};buttons.Children.Add(save);buttons.Children.Add(cancel);bottom.Children.Add(buttons);Grid.SetRow(bottom,2);root.Children.Add(bottom);
+        Content=root;Closed+=(_,_)=>closed=true;
+        open.Click+=async(_,_)=>await Open();
+        example.Click+=(_,_)=>Try(()=>LoadExample());
+        empty.Click+=(_,_)=>Try(()=>Render(definition.Root.NewValue()!));
+        save.Click+=async(_,_)=>await Save();
+        cancel.Click+=(_,_)=>{if(!busy)Close();};
+        initializing=false;
+        Try(()=>{if(!string.IsNullOrWhiteSpace(original)&&File.Exists(original))Render(RecipeEditorCatalog.Read(definition,original));else LoadExample();});
+    }
+    private void Try(Action action)
+    {
+        if(busy||closed||initializing)return;
+        try{action();}catch(Exception e){status.Text=e.Message;}
+    }
+    private void LoadExample()
+    {
+        string? name=definition.Example;
+        string path=name==null?"":Path.Combine(AppContext.BaseDirectory,"examples",name);
+        Render(File.Exists(path)?RecipeEditorCatalog.Read(definition,path):definition.Root.NewValue()!);
+        status.Text="Шаблон — не готовый рецепт. Проверьте все пути, лимиты и контрольные суммы.";
+    }
+    private void Render(JsonNode value)
+    {
+        controls=0;
+        var built=Build(definition.Root,value,"Параметры",true);
+        form.Children.Clear();form.Children.Add(built.View);editor=built;
+        status.Text="Готово к редактированию.";
+    }
+    private static string Label(string name)=>name switch
+    {
+        "schemaVersion"=>"Версия схемы","partition"=>"Раздел","partitions"=>"Разделы","workspace"=>"Рабочая область",
+        "workspaces"=>"Рабочие области","source"=>"Источник","sourceSuper"=>"Исходный Super","sourceDirectory"=>"Исходная папка",
+        "outputImage"=>"Выходной образ","sourceSha256"=>"SHA-256 источника","manifestSha256"=>"SHA-256 workspace.json",
+        "publicKeySha256"=>"SHA-256 публичного AVB-ключа","resultSha256"=>"SHA-256 результата",
+        "maxBytes"=>"Лимит, байт","maxImageBytes"=>"Лимит образа, байт","maxContentBytes"=>"Лимит данных, байт",
+        "format"=>"Формат","compression"=>"Сжатие","mountPoint"=>"Точка монтирования","slot"=>"Слот",
+        "edits"=>"Изменения","replacements"=>"Замены разделов","file"=>"Имя IMG рядом с рецептом","role"=>"Роль",
+        "backend"=>"Сборщик","path"=>"Путь внутри образа","expected"=>"Исходное значение","replacement"=>"Новое значение",
+        _=>name
+    };
+    private Editor Build(RecipeField field,JsonNode? value,string label,bool root=false)
+    {
+        if(++controls>MaxControls)throw new InvalidDataException("Слишком много полей для редактора.");
+        if(field.Optional)
+        {
+            var toggle=new CheckBox{Content=label+" — использовать",IsChecked=value!=null};
+            var panel=new StackPanel{Spacing=6};panel.Children.Add(toggle);
+            var child=Build(field with{Optional=false},value??field.NewValue(true),label);
+            child.View.Visibility=value==null?Visibility.Collapsed:Visibility.Visible;panel.Children.Add(child.View);
+            toggle.Checked+=(_,_)=>child.View.Visibility=Visibility.Visible;
+            toggle.Unchecked+=(_,_)=>child.View.Visibility=Visibility.Collapsed;
+            return new(panel,()=>toggle.IsChecked==true?child.Read():null);
+        }
+        if(field.Item!=null)
+        {
+            var entries=new List<Editor>();
+            var list=new StackPanel{Spacing=8};
+            var panel=new StackPanel{Spacing=8};
+            panel.Children.Add(new TextBlock{Text=label,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold});
+            panel.Children.Add(list);
+            void Add(JsonNode? item)
+            {
+                if(entries.Count>=512||controls>=MaxControls){status.Text="Достигнут лимит списка.";return;}
+                var child=Build(field.Item,item,"Элемент");
+                var row=new StackPanel{Spacing=6};row.Children.Add(child.View);
+                var remove=new Button{Content="Удалить элемент"};
+                remove.Click+=(_,_)=>{entries.Remove(child);list.Children.Remove(row);};
+                row.Children.Add(remove);entries.Add(child);
+                list.Children.Add(row);
+            }
+            if(value is JsonArray array)foreach(var item in array)Add(item);
+            var add=new Button{Content="Добавить элемент"};
+            add.Click+=(_,_)=>Try(()=>Add(field.Item.NewValue(true)));
+            panel.Children.Add(add);
+            return new(new Border{Padding=new Thickness(12),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=(Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],Child=panel},
+                ()=>new JsonArray(entries.Select(e=>e.Read()).ToArray()));
+        }
+        if(field.Children.Count>0)
+        {
+            var panel=new StackPanel{Spacing=10};
+            var children=field.Children.Select(f=>(Field:f,Editor:Build(f,value is JsonObject obj?obj[f.Name]:f.NewValue(),Label(f.Name)))).ToArray();
+            foreach(var child in children)panel.Children.Add(child.Editor.View);
+            FrameworkElement view=root?panel:new Expander{Header=label,Content=panel,IsExpanded=true,HorizontalAlignment=HorizontalAlignment.Stretch};
+            return new(view,()=>
+            {
+                var obj=new JsonObject();
+                foreach(var child in children)obj.Add(child.Field.Name,child.Editor.Read());
+                return obj;
+            });
+        }
+        if(field.ValueType==typeof(bool))
+        {
+            var check=new CheckBox{Content=label,IsChecked=value?.GetValue<bool>()??false};
+            return new(check,()=>JsonValue.Create(check.IsChecked==true));
+        }
+        if(field.ValueType==typeof(string))
+        {
+            var box=new TextBox{Header=label,Text=value?.GetValue<string>()??"",HorizontalAlignment=HorizontalAlignment.Stretch};
+            bool folder=field.Name.EndsWith("Directory",StringComparison.OrdinalIgnoreCase)||field.Name=="workspace";
+            bool file=field.Name.EndsWith("File",StringComparison.OrdinalIgnoreCase)||field.Name is "source" or "sourceSuper" or "executable" or "fsConfig" or "fileContexts";
+            if(folder||file)return new(BrowseRow(box,folder),()=>JsonValue.Create(box.Text));
+            return new(box,()=>JsonValue.Create(box.Text));
+        }
+        var number=new TextBox{Header=label,Text=value?.ToJsonString()??"0",IsReadOnly=field.Name=="schemaVersion"};
+        return new(number,()=>ParseNumber(number.Text,field.ValueType,label));
+    }
+    private static JsonNode ParseNumber(string value,Type type,string label)
+    {
+        const NumberStyles style=NumberStyles.Integer;
+        if(type==typeof(int)&&int.TryParse(value,style,CultureInfo.InvariantCulture,out int i))return JsonValue.Create(i)!;
+        if(type==typeof(uint)&&uint.TryParse(value,style,CultureInfo.InvariantCulture,out uint u))return JsonValue.Create(u)!;
+        if(type==typeof(long)&&long.TryParse(value,style,CultureInfo.InvariantCulture,out long l))return JsonValue.Create(l)!;
+        if(type==typeof(ulong)&&ulong.TryParse(value,style,CultureInfo.InvariantCulture,out ulong ul))return JsonValue.Create(ul)!;
+        throw new ArgumentException("Некорректное число: "+label);
+    }
+    private Grid BrowseRow(TextBox box,bool folder)
+    {
+        var grid=new Grid{ColumnSpacing=8};
+        grid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        grid.Children.Add(box);var browse=new Button{Content="Обзор…",VerticalAlignment=VerticalAlignment.Bottom};Grid.SetColumn(browse,1);grid.Children.Add(browse);
+        browse.Click+=async(_,_)=>await Pick(box,folder);
+        return grid;
+    }
+    private void SetBusy(bool value)
+    {
+        busy=value;scroll.IsEnabled=!value;save.IsEnabled=!value;
+    }
+    private async Task Pick(TextBox box,bool folder)
+    {
+        if(busy||closed)return;
+        SetBusy(true);
+        try
+        {
+            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if(folder)
+            {
+                var picker=new FolderPicker();picker.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(picker,hwnd);
+                var selected=await picker.PickSingleFolderAsync();if(selected!=null&&!closed)box.Text=selected.Path;
+            }
+            else
+            {
+                var picker=new FileOpenPicker();picker.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(picker,hwnd);
+                var selected=await picker.PickSingleFileAsync();if(selected!=null&&!closed)box.Text=selected.Path;
+            }
+        }
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+        finally{if(!closed)SetBusy(false);}
+    }
+    private async Task Open()
+    {
+        if(busy||closed)return;SetBusy(true);
+        try
+        {
+            var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file=await picker.PickSingleFileAsync();if(file!=null&&!closed)Render(RecipeEditorCatalog.Read(definition,file.Path));
+        }
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+        finally{if(!closed)SetBusy(false);}
+    }
+    private async Task Save()
+    {
+        if(busy||closed||editor==null)return;
+        SetBusy(true);
+        try
+        {
+            var value=editor.Read()??throw new InvalidDataException("Пустой рецепт.");
+            var picker=new FileSavePicker{SuggestedFileName=definition.Id+"-new"};picker.FileTypeChoices.Add("Рецепт RomForge",new[]{".json"});
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file=await picker.PickSaveFileAsync();if(file==null||closed)return;
+            // FileSavePicker can create an empty placeholder. Never overwrite existing nonempty data.
+            string path=file.Path;
+            // Use a new sibling when the picker reserved an empty file or selected an existing file.
+            if(Path.Exists(path))path=Path.Combine(Path.GetDirectoryName(path)!,Path.GetFileNameWithoutExtension(path)+"-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            RecipeEditorCatalog.SaveNew(definition,value,path);
+            completed(path);Close();
+        }
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+        finally{if(!closed)SetBusy(false);}
+    }
+}

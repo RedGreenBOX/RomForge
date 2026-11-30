@@ -48,6 +48,7 @@
                             <ComboBox Grid.Column="1" x:Name="Operation" Header="Что нужно сделать?" HorizontalAlignment="Stretch" SelectionChanged="OperationChanged"/>
                         </Grid>
                         <TextBlock x:Name="OperationHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Button x:Name="EditRecipeButton" Content="Создать / изменить рецепт…" Click="EditRecipe" Visibility="Collapsed"/>
                         <Grid x:Name="SourceRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <TextBox x:Name="Source" Header="Источник" PlaceholderText="Выберите исходный файл"/>

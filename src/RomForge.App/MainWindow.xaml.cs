@@ -34,13 +34,20 @@ public sealed partial class MainWindow : Window
     private ProjectWindow? wizard;
     private ToolsWindow? tools;
     private PipelineWindow? pipeline;
+    private RecipeEditorWindow? recipeEditor;
+    private static readonly Dictionary<int,string> RecipeIds=new()
+    {
+        [7]="workspace-patch",[8]="partition-rebuild",[9]="port-pipeline",[10]="native-erofs",[12]="native-ext4",
+        [15]="firmware-compat",[16]="onyx-prepare",[17]="firmware-pipeline",[21]="super-resize",[31]="ramdisk-repack",
+        [43]="fs-build",[45]="port-execute",[46]="text-patch",[47]="super-prepare",[50]="boot-repack",[53]="avb-tree",[54]="avb-sign"
+    };
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1120,880));
         Category.SelectedIndex=0;
         if(Operation.Items.Count==0)PopulateOperations();
-        Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Close();tools?.Close();pipeline?.Close();};
+        Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Close();tools?.Close();pipeline?.Close();recipeEditor?.Close();};
     }
     private void OpenPipeline(object sender,RoutedEventArgs e)
     {
@@ -120,7 +127,8 @@ public sealed partial class MainWindow : Window
     private void UpdateOperation()
     {
         int n=SelectedKind;
-        if(n<0||AdvancedFields==null||SourceRow==null)return;
+        if(n<0||AdvancedFields==null||SourceRow==null||EditRecipeButton==null)return;
+        EditRecipeButton.Visibility=RecipeIds.ContainsKey(n)?Visibility.Visible:Visibility.Collapsed;
         bool changed=previousOperation!=n;
         if(changed)
         {
@@ -179,6 +187,21 @@ public sealed partial class MainWindow : Window
             31=>"Создаёт копию Ramdisk с изменениями из явного рецепта.",
             _=>"Исходный файл не заменяется. Для записи используйте новый путь результата."
         };
+    }
+    private void EditRecipe(object sender,RoutedEventArgs e)
+    {
+        if(closed||running!=null||picking||!RecipeIds.TryGetValue(SelectedKind,out string? id))return;
+        if(recipeEditor!=null){recipeEditor.Activate();return;}
+        int kind=SelectedKind;
+        TextBox target=kind>=32?extraFields["recipe"]:kind is 15 or 16 or 17?Source:Recipe;
+        try
+        {
+            recipeEditor=new RecipeEditorWindow(id,target.Text.Trim(),path=>
+            {if(!closed&&SelectedKind==kind&&running==null){target.Text=path;Status.Text="Рецепт сохранён: "+path;}});
+            recipeEditor.Closed+=(_,_)=>recipeEditor=null;
+            recipeEditor.Activate();
+        }
+        catch(Exception error){recipeEditor=null;Status.Text=error.Message;}
     }
     private void BuildAdvancedFields(int kind)
     {
