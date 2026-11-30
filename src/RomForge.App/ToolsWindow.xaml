@@ -1,7 +1,7 @@
-<Window x:Class="RomForge.App.ToolsWindow"
+<UserControl x:Class="RomForge.App.ToolsWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="RomForge — инструменты">
+    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
     <Grid Padding="20" RowSpacing="12">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock Text="Инструменты образов" Style="{StaticResource TitleTextBlockStyle}"/>
@@ -74,7 +74,18 @@
                         <TextBox Grid.Column="2" x:Name="SuperSlot" Text="0" Header="Слот"/>
                         <Button Grid.Column="3" Content="Загрузить" Click="LoadSuper" VerticalAlignment="Bottom"/>
                     </Grid>
-                    <ListView Grid.Row="1" x:Name="Partitions" DisplayMemberPath="Label" SelectionMode="Single" SelectionChanged="PartitionSelected"/>
+                    <Grid Grid.Row="1" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <ListView x:Name="Partitions" DisplayMemberPath="Label" SelectionMode="Single" SelectionChanged="PartitionSelected"/>
+                        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Ёмкость разделов" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="CapacitySummary" Text="Загрузите Super для расчёта." TextWrapping="Wrap"/>
+                                <ProgressBar x:Name="CapacityBar" Minimum="0" Maximum="100" Value="0"/>
+                                <StackPanel x:Name="GroupBars" Spacing="8"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
                     <Grid Grid.Row="2" ColumnSpacing="8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <TextBox x:Name="NewSize" Header="Размер выбранного раздела, байт"/>
@@ -88,7 +99,11 @@
                         <TextBox Grid.Column="1" x:Name="LayoutOutput" Header="Новый файл отчёта JSON"/>
                         <Button Grid.Column="2" Content="Сохранить отчёт" Click="SaveLayout" VerticalAlignment="Bottom"/>
                     </Grid>
-                    <TextBox Grid.Row="4" x:Name="LayoutReport" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                    <Grid Grid.Row="4" RowSpacing="6">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <InfoBar x:Name="BudgetStatus" IsOpen="False" IsClosable="False"/>
+                        <TextBox Grid.Row="1" x:Name="LayoutReport" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                    </Grid>
                 </Grid>
             </PivotItem>
         </Pivot>
@@ -99,4 +114,4 @@
             <TextBlock Grid.Column="2" x:Name="Status" Text="Только экспериментальная обработка. Без прошивки." TextWrapping="Wrap" VerticalAlignment="Center"/>
         </Grid>
     </Grid>
-</Window>
+</UserControl>

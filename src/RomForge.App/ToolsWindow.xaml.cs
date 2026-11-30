@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using RomForge.Core;
 namespace RomForge.App;
-public sealed partial class ToolsWindow : Window
+public sealed partial class ToolsWindow : UserControl
 {
     private sealed record FileRow(string Name,string Label,int Type);
     private sealed record PartitionRow(string Name,string Label,ulong Bytes);
@@ -15,10 +15,15 @@ public sealed partial class ToolsWindow : Window
     private SuperMetadata? metadata;
     private readonly Dictionary<string,ulong> sizes=new(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
-    public ToolsWindow()
+    private readonly Window owner;
+    internal bool IsBusy=>running!=null||picking;
+    internal void Shutdown(){closed=true;running?.Cancel();}
+    public ToolsWindow(Window owner)
     {
-        InitializeComponent();AppWindow.Resize(new Windows.Graphics.SizeInt32(1120,850));
-        Closed+=(_,_)=>{closed=true;running?.Cancel();};
+        this.owner=owner;
+        HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
+        InitializeComponent();
+        
     }
     private static string Required(string value)
     {
@@ -59,7 +64,7 @@ public sealed partial class ToolsWindow : Window
         try
         {
             var picker=new FileOpenPicker();picker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
             var file=await picker.PickSingleFileAsync();
             if(file!=null&&!closed)((b.Tag as string) switch{"image"=>ImagePath,"config"=>ConfigPath,_=>SuperPath}).Text=file.Path;
         }
@@ -196,6 +201,7 @@ public sealed partial class ToolsWindow : Window
     {
         if(closed||running!=null||picking)return;
         metadata=null;layoutImage=null;layoutSlot=null;sizes.Clear();Partitions.ItemsSource=null;
+        GroupBars.Children.Clear();CapacitySummary.Text="Загрузите Super для расчёта.";CapacityBar.Value=0;BudgetStatus.IsOpen=false;
         try
         {
             string path=Required(SuperPath.Text);string slot=SuperSlot.Text.Trim();
@@ -222,6 +228,32 @@ public sealed partial class ToolsWindow : Window
             return new PartitionRow(p.Name,$"{p.Name}  ·  {p.Group}  ·  {p.SizeBytes:N0} → {n:N0} B",n);
         }).ToArray();
         Partitions.ItemsSource=rows;Partitions.SelectedItem=rows.FirstOrDefault(r=>r.Name==name);
+        RefreshCapacity();
+    }
+    private static string Gib(ulong bytes)=>$"{bytes/(1024d*1024*1024):F2} ГиБ";
+    private void RefreshCapacity()
+    {
+        GroupBars.Children.Clear();CapacityBar.Value=0;BudgetStatus.IsOpen=false;
+        try
+        {
+            var budget=SuperBudgetPlanner.Analyze(metadata!,sizes,Number(Reserve.Text));
+            decimal used=(decimal)budget.RequestedBytes+budget.ReservedBytes;
+            CapacitySummary.Text=$"Разделы: {Gib(budget.RequestedBytes)} · резерв: {Gib(budget.ReservedBytes)} / {Gib(budget.PhysicalCapacity)}";
+            CapacityBar.Value=budget.PhysicalCapacity==0?0:(double)Math.Min(100,used*100/budget.PhysicalCapacity);
+            foreach(var group in budget.Groups)
+            {
+                var panel=new StackPanel{Spacing=3};
+                panel.Children.Add(new TextBlock{Text=group.Name,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+                panel.Children.Add(new TextBlock{Text=Gib(group.RequestedBytes)+(group.MaximumBytes==0?" · без лимита":" / "+Gib(group.MaximumBytes)),TextWrapping=TextWrapping.Wrap});
+                if(group.MaximumBytes!=0)panel.Children.Add(new ProgressBar{Minimum=0,Maximum=100,Value=Math.Min(100,100d*group.RequestedBytes/group.MaximumBytes)});
+                if(group.OverLimit)panel.Children.Add(new TextBlock{Text="Превышен лимит группы"});
+                GroupBars.Children.Add(panel);
+            }
+            BudgetStatus.Title=budget.AggregateFits?"Размеры укладываются в бюджет":"Превышен бюджет";
+            BudgetStatus.Message="Предварительный расчёт, не проверка возможности прошивки.";
+            BudgetStatus.Severity=budget.AggregateFits?InfoBarSeverity.Success:InfoBarSeverity.Error;BudgetStatus.IsOpen=true;
+        }
+        catch(Exception error){CapacitySummary.Text="Расчёт недоступен: "+error.Message;}
     }
     private void PartitionSelected(object sender,SelectionChangedEventArgs e)
     {if(NewSize!=null&&Partitions.SelectedItem is PartitionRow row)NewSize.Text=row.Bytes.ToString(CultureInfo.InvariantCulture);}
@@ -241,7 +273,7 @@ public sealed partial class ToolsWindow : Window
         try
         {
             var m=CurrentMetadata();var requested=new Dictionary<string,ulong>(sizes,StringComparer.Ordinal);ulong reserve=Number(Reserve.Text);
-            await Run(t=>{t.ThrowIfCancellationRequested();return SuperLayoutPreview.Plan(m,requested,reserve);},r=>LayoutReport.Text=Show(r));
+            await Run(t=>{t.ThrowIfCancellationRequested();return SuperLayoutPreview.Plan(m,requested,reserve);},r=>{LayoutReport.Text=Show(r);RefreshCapacity();});
         }
         catch(Exception error){Error(error);}
     }

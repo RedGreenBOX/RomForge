@@ -7,7 +7,7 @@ using RomForge.Core;
 namespace RomForge.App;
 
 /// <summary>Native editor for tool registry and explicit multi-partition pipeline drafts.</summary>
-public sealed class PipelineWindow : Window
+public sealed class PipelineWindow : UserControl
 {
     private readonly StackPanel form=new(){Spacing=8};
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
@@ -27,9 +27,14 @@ public sealed class PipelineWindow : Window
     private readonly ComboBox compression=new(){ItemsSource=new[]{"none","lz4","lz4hc"},SelectedIndex=1,Header="Сжатие"};
     private CancellationTokenSource? running;private bool closed,picking;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
-    public PipelineWindow()
+    private readonly Window owner;
+    internal bool IsBusy=>running!=null||picking;
+    internal void Shutdown(){closed=true;running?.Cancel();}
+    public PipelineWindow(Window owner)
     {
-        Title="RomForge — инструменты и Pipeline";AppWindow.Resize(new Windows.Graphics.SizeInt32(1050,900));
+        this.owner=owner;
+        HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
+        
         var root=new Grid{Padding=new Thickness(20),RowSpacing=10};
         root.RowDefinitions.Add(new(){Height=GridLength.Auto});
         root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
@@ -38,7 +43,7 @@ public sealed class PipelineWindow : Window
         var scroll=new ScrollViewer{Content=form};Grid.SetRow(scroll,1);root.Children.Add(scroll);
         var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12};
         bottom.Children.Add(cancel);bottom.Children.Add(status);Grid.SetRow(bottom,2);root.Children.Add(bottom);
-        Content=root;cancel.Click+=(_,_)=>running?.Cancel();Closed+=(_,_)=>{closed=true;running?.Cancel();};
+        Content=root;cancel.Click+=(_,_)=>running?.Cancel();
         Heading("1. Реестр внешних инструментов");
         foreach(string id in new[]{"mkfs.erofs","mke2fs","e2fsdroid"})
         {
@@ -125,7 +130,7 @@ public sealed class PipelineWindow : Window
         picking=true;SetFormEnabled(false);
         try
         {
-            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(owner);
             if(folder)
             {
                 var p=new FolderPicker();p.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(p,hwnd);

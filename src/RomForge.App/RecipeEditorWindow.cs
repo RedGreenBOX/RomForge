@@ -7,7 +7,7 @@ using Windows.Storage.Pickers;
 using RomForge.Core;
 namespace RomForge.App;
 
-internal sealed class RecipeEditorWindow : Window
+internal sealed class RecipeEditorWindow : UserControl
 {
     private sealed record Editor(FrameworkElement View,Func<JsonNode?> Read);
     private readonly ComboBox templates=new(){Header="Тип рецепта",HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -23,11 +23,15 @@ internal sealed class RecipeEditorWindow : Window
     private bool busy,closed,initializing=true;
     private int controls;
     private const int MaxControls=4096;
-    public RecipeEditorWindow(string id,string? path,Action<string> saved)
+    private readonly Window owner;
+    private readonly Action returnToOperations;
+    internal bool IsBusy=>busy;
+    internal void Shutdown()=>closed=true;
+    public RecipeEditorWindow(Window owner,string id,string? path,Action<string> saved,Action returnToOperations)
     {
+        this.owner=owner;this.returnToOperations=returnToOperations;
+        HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
         definition=RecipeEditorCatalog.For(id);original=path;completed=saved;
-        Title="RomForge — редактор рецептов";
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(940,840));
         var root=new Grid{Padding=new Thickness(22),RowSpacing=12};
         root.RowDefinitions.Add(new(){Height=GridLength.Auto});
         root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
@@ -49,12 +53,12 @@ internal sealed class RecipeEditorWindow : Window
         var bottom=new StackPanel{Spacing=8};outputName.Text=id+"-new.json";bottom.Children.Add(outputName);bottom.Children.Add(status);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         var cancel=new Button{Content="Закрыть"};buttons.Children.Add(save);buttons.Children.Add(cancel);bottom.Children.Add(buttons);Grid.SetRow(bottom,2);root.Children.Add(bottom);
-        Content=root;Closed+=(_,_)=>closed=true;
+        Content=root;
         open.Click+=async(_,_)=>await Open();
         example.Click+=(_,_)=>Try(()=>LoadExample());
         empty.Click+=(_,_)=>Try(()=>Render(definition.Root.NewValue()!));
         save.Click+=async(_,_)=>await Save();
-        cancel.Click+=(_,_)=>{if(!busy)Close();};
+        cancel.Click+=(_,_)=>{if(!busy)returnToOperations();};
         initializing=false;
         Try(()=>{if(!string.IsNullOrWhiteSpace(original)&&File.Exists(original))Render(RecipeEditorCatalog.Read(definition,original));else LoadExample();});
     }
@@ -182,7 +186,7 @@ internal sealed class RecipeEditorWindow : Window
         SetBusy(true);
         try
         {
-            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(owner);
             if(folder)
             {
                 var picker=new FolderPicker();picker.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(picker,hwnd);
@@ -203,7 +207,7 @@ internal sealed class RecipeEditorWindow : Window
         try
         {
             var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
             var file=await picker.PickSingleFileAsync();if(file!=null&&!closed)Render(RecipeEditorCatalog.Read(definition,file.Path));
         }
         catch(Exception e){if(!closed)status.Text=e.Message;}
@@ -221,11 +225,11 @@ internal sealed class RecipeEditorWindow : Window
                 name!=Path.GetFileName(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name.StartsWith('.'))
                 throw new ArgumentException("Укажите корректное имя нового файла .json.");
             var picker=new FolderPicker();picker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
             var folder=await picker.PickSingleFolderAsync();if(folder==null||closed)return;
             string path=Path.Combine(folder.Path,name);
             RecipeEditorCatalog.SaveNew(definition,value,path);
-            completed(path);Close();
+            completed(path);returnToOperations();
         }
         catch(Exception e){if(!closed)status.Text=e.Message;}
         finally{if(!closed)SetBusy(false);}

@@ -6,7 +6,7 @@ using Windows.Storage.Pickers;
 using RomForge.Core;
 
 namespace RomForge.App;
-public sealed partial class ProjectWindow : Window
+public sealed partial class ProjectWindow : UserControl
 {
     private sealed record CandidateRow(string Partition,string Label,long Bytes);
     private int step=1;
@@ -17,11 +17,16 @@ public sealed partial class ProjectWindow : Window
     private ProjectAnalysis? snapshot;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
 
-    public ProjectWindow()
+    private readonly Window owner;
+    internal bool IsBusy=>running!=null||picking;
+    internal void Shutdown(){closed=true;running?.Cancel();}
+    public ProjectWindow(Window owner)
     {
+        this.owner=owner;
+        HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1080,900));
-        Closed+=(_,_)=>{closed=true;running?.Cancel();};
+        
+        
         string profiles=Path.Combine(AppContext.BaseDirectory,"profiles");
         if(File.Exists(Path.Combine(profiles,"onyx.json")))ProfilePath.Text=Path.Combine(profiles,"onyx.json");
         if(File.Exists(Path.Combine(profiles,"onyx-oplus-adapter.json")))AdapterPath.Text=Path.Combine(profiles,"onyx-oplus-adapter.json");
@@ -85,7 +90,7 @@ public sealed partial class ProjectWindow : Window
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
     }
-    private void InitPicker(object picker)=>WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+    private void InitPicker(object picker)=>WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
     private async void OpenProject(object sender,RoutedEventArgs e)
     {
         if(running!=null||picking)return;

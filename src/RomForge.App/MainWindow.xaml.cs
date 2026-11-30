@@ -35,6 +35,10 @@ public sealed partial class MainWindow : Window
     private ToolsWindow? tools;
     private PipelineWindow? pipeline;
     private RecipeEditorWindow? recipeEditor;
+    private string activePage="operations";
+    private bool navigating,ready;
+    private int selectedNavigation;
+    private static string ThemePath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RomForge","theme.txt");
     private static readonly Dictionary<int,string> RecipeIds=new()
     {
         [7]="workspace-patch",[8]="partition-rebuild",[9]="port-pipeline",[10]="native-erofs",[12]="native-ext4",
@@ -47,26 +51,69 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1120,880));
         Category.SelectedIndex=0;
         if(Operation.Items.Count==0)PopulateOperations();
-        Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Close();tools?.Close();pipeline?.Close();recipeEditor?.Close();};
+        ready=true;LoadTheme();Navigation.SelectedIndex=0;
+        VersionLabel.Text="RomForge "+(typeof(MainWindow).Assembly.GetName().Version?.ToString()??"dev")+" · "+System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
+        Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
-    private void OpenPipeline(object sender,RoutedEventArgs e)
+    private bool PageBusy()=>activePage switch
     {
-        if(pipeline==null){pipeline=new PipelineWindow();pipeline.Closed+=(_,_)=>pipeline=null;}
-        pipeline.Activate();
-    }
-    private void OpenTools(object sender,RoutedEventArgs e)
+        "operations"=>running!=null||picking,"projects"=>wizard?.IsBusy==true,"images"=>tools?.IsBusy==true,
+        "pipeline"=>pipeline?.IsBusy==true,"recipe"=>recipeEditor?.IsBusy==true,_=>false
+    };
+    private void Navigate(object sender,SelectionChangedEventArgs e)
     {
-        if(tools==null){tools=new ToolsWindow();tools.Closed+=(_,_)=>tools=null;}
-        tools.Activate();
-    }
-    private void OpenWizard(object sender,RoutedEventArgs e)
-    {
-        if(wizard==null)
+        if(!ready||navigating||Navigation.SelectedItem is not ListViewItem item||item.Tag is not string tag)return;
+        if(tag==activePage)return;
+        if(PageBusy()||recipeEditor!=null)
         {
-            wizard=new ProjectWindow();
-            wizard.Closed+=(_,_)=>wizard=null;
+            NavigationStatus.Text="Завершите или отмените текущую операцию.";
+            navigating=true;try{Navigation.SelectedIndex=selectedNavigation;}finally{navigating=false;}return;
         }
-        wizard.Activate();
+        try
+        {
+            FrameworkElement? page=tag switch
+            {
+                "projects"=>wizard??=new ProjectWindow(this),"images"=>tools??=new ToolsWindow(this),
+                "pipeline"=>pipeline??=new PipelineWindow(this),_=>null
+            };
+            ShowPage(tag,page);
+            selectedNavigation=Navigation.SelectedIndex;NavigationStatus.Text="";
+        }
+        catch(Exception error)
+        {
+            NavigationStatus.Text=error.Message;
+            navigating=true;try{Navigation.SelectedIndex=selectedNavigation;}finally{navigating=false;}
+        }
+    }
+    private void ShowPage(string tag,FrameworkElement? page)
+    {
+        PageHost.Children.Clear();
+        if(page!=null)PageHost.Children.Add(page);
+        PageHost.Visibility=page==null?Visibility.Collapsed:Visibility.Visible;
+        OperationsPage.Visibility=OperationFooter.Visibility=tag=="operations"?Visibility.Visible:Visibility.Collapsed;
+        SettingsPage.Visibility=tag=="settings"?Visibility.Visible:Visibility.Collapsed;
+        activePage=tag;
+    }
+    private void LoadTheme()
+    {
+        int index=0;
+        try{if(File.Exists(ThemePath)&&int.TryParse(File.ReadAllText(ThemePath),out int value)&&value is >=0 and <=2)index=value;}
+        catch(IOException){}catch(UnauthorizedAccessException){}
+        ThemeChoice.SelectedIndex=index;
+        ApplyTheme(index);
+    }
+    private void ApplyTheme(int index)=>Shell.RequestedTheme=index switch{1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};
+    private void ChangeTheme(object sender,SelectionChangedEventArgs e)
+    {
+        if(!ready||ThemeChoice.SelectedIndex<0)return;
+        int index=ThemeChoice.SelectedIndex;ApplyTheme(index);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ThemePath)!);
+            File.WriteAllText(ThemePath,index.ToString(CultureInfo.InvariantCulture));
+            NavigationStatus.Text="Тема сохранена.";
+        }
+        catch(Exception error){NavigationStatus.Text="Тема применена, но не сохранена: "+error.Message;}
     }
     private async void PickSource(object sender,RoutedEventArgs e)=>await PickFileAsync(Source,false);
     private async void PickRecipe(object sender,RoutedEventArgs e)=>await PickFileAsync(Recipe,SelectedKind!=17);
@@ -191,17 +238,22 @@ public sealed partial class MainWindow : Window
     private void EditRecipe(object sender,RoutedEventArgs e)
     {
         if(closed||running!=null||picking||!RecipeIds.TryGetValue(SelectedKind,out string? id))return;
-        if(recipeEditor!=null){recipeEditor.Activate();return;}
+        if(recipeEditor!=null)return;
         int kind=SelectedKind;
         TextBox target=kind>=32?extraFields["recipe"]:kind is 15 or 16 or 17?Source:Recipe;
         try
         {
-            recipeEditor=new RecipeEditorWindow(id,target.Text.Trim(),path=>
-            {if(!closed&&SelectedKind==kind&&running==null){target.Text=path;Status.Text="Рецепт сохранён: "+path;}});
-            recipeEditor.Closed+=(_,_)=>recipeEditor=null;
-            recipeEditor.Activate();
+            recipeEditor=new RecipeEditorWindow(this,id,target.Text.Trim(),path=>
+            {if(!closed&&SelectedKind==kind&&running==null){target.Text=path;Status.Text="Рецепт сохранён: "+path;}},ReturnFromRecipe);
+            ShowPage("recipe",recipeEditor);Navigation.IsEnabled=false;
         }
         catch(Exception error){recipeEditor=null;Status.Text=error.Message;}
+    }
+    private void ReturnFromRecipe()
+    {
+        if(closed)return;
+        recipeEditor?.Shutdown();recipeEditor=null;
+        ShowPage("operations",null);Navigation.IsEnabled=true;NavigationStatus.Text="";
     }
     private void BuildAdvancedFields(int kind)
     {
