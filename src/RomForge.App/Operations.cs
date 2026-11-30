@@ -38,7 +38,7 @@ internal static class Operations
             case 4:using(var f=File.OpenRead(source))return AvbInspector.Read(f);
             case 5:
                 if(!uint.TryParse(r.Slot,NumberStyles.None,CultureInfo.InvariantCulture,out uint slot))throw new ArgumentException("Некорректный слот.");
-                using(var f=File.OpenRead(source))return SuperMetadataReader.Read(f,slot);
+                return await SuperImageOperations.InspectAsync(source,slot,Budget(),token);
             case 6:using(var f=File.OpenRead(source))return ImageWorkspace.Export(f,Output(),Budget(),token);
             case 7:return WorkspacePatchExecutor.Apply(source,Output(),WorkspacePatchRecipe.ReadFile(Recipe()),token);
             case 8:return await PartitionRebuilder.BuildAsync(source,Output(),PartitionRebuildRecipe.ReadFile(Recipe()),token);

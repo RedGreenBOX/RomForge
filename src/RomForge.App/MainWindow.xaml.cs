@@ -13,6 +13,8 @@ public sealed partial class MainWindow : Window
     private string? fullReport;
     private int previousOperation=-1;
     private bool updatingOperations;
+    private readonly Dictionary<string,TextBox> extraFields=new(StringComparer.Ordinal);
+    private readonly List<(TextBox Name,TextBox Image,TextBox Hash)> replacementRows=new();
     private int SelectedKind=>Operation.SelectedItem is ComboBoxItem item&&item.Tag is int id?id:-1;
     private static readonly (int Id,int Category,string Label)[] Choices=
     [
@@ -101,7 +103,7 @@ public sealed partial class MainWindow : Window
         try
         {
             Operation.Items.Clear();
-            foreach(var choice in Choices.Where(c=>category<=0||c.Category==category))
+            foreach(var choice in Choices.Concat(AdvancedOperations.Choices.Select(c=>(c.Id,c.Category,c.Label))).Where(c=>category<=0||c.Category==category))
                 Operation.Items.Add(new ComboBoxItem{Content=choice.Label,Tag=choice.Id});
             int selected=0;
             for(int i=0;i<Operation.Items.Count;i++)
@@ -118,18 +120,30 @@ public sealed partial class MainWindow : Window
     private void UpdateOperation()
     {
         int n=SelectedKind;
-        if(n<0)return;
-        if(previousOperation!=n)
+        if(n<0||AdvancedFields==null||SourceRow==null)return;
+        bool changed=previousOperation!=n;
+        if(changed)
         {
             Source.Text="";Recipe.Text="";Destination.Text="";previousOperation=n;
             fullReport=null;Report.Text="";SummaryList.ItemsSource=null;
             TechnicalDetails.Visibility=Visibility.Collapsed;SaveReportButton.IsEnabled=false;
             ResultMessage.Text="Здесь появятся результаты обработки.";Status.Text="Готово к работе";
         }
+        bool advanced=n>=32;
+        SourceRow.Visibility=advanced?Visibility.Collapsed:Visibility.Visible;
+        AdvancedFields.Visibility=advanced?Visibility.Visible:Visibility.Collapsed;
+        if(advanced)
+        {
+            RecipeRow.Visibility=DestinationRow.Visibility=LimitsRow.Visibility=Visibility.Collapsed;
+            OperationHint.Text=n==51?"Восстанавливает содержимое и ссылки; Windows может потребовать режим разработчика для символических ссылок. Android-метаданные не применяются.":"Заполните параметры операции. Исходные образы не заменяются.";
+            if(changed)BuildAdvancedFields(n);
+            return;
+        }
+        AdvancedFields.Children.Clear();extraFields.Clear();replacementRows.Clear();
         bool folder=n is 7 or 8 or 10 or 11 or 12 or 19 or 28 or 29;
         bool recipe=n is 7 or 8 or 9 or 10 or 12 or 17 or 18 or 21 or 29 or 30 or 31;
         bool destination=n is 1 or 6 or 7 or 8 or 9 or 10 or 12 or 16 or 17 or 18 or 19 or 21 or 28 or 29 or 30 or 31;
-        bool budget=n is 1 or 6 or 11 or 18 or 28 or 30;
+        bool budget=n is 1 or 5 or 6 or 11 or 18 or 28 or 30;
         Source.Header=folder?"Исходная рабочая область":n is 15 or 16 or 17?"Файл рецепта (.json)":"Исходный файл";
         Source.PlaceholderText=folder?"Выберите папку":"Выберите файл";
         SourceFileButton.Visibility=folder?Visibility.Collapsed:Visibility.Visible;
@@ -165,6 +179,87 @@ public sealed partial class MainWindow : Window
             31=>"Создаёт копию Ramdisk с изменениями из явного рецепта.",
             _=>"Исходный файл не заменяется. Для записи используйте новый путь результата."
         };
+    }
+    private void BuildAdvancedFields(int kind)
+    {
+        AdvancedFields.Children.Clear();extraFields.Clear();replacementRows.Clear();
+        var choice=AdvancedOperations.Choices.Single(c=>c.Id==kind);
+        foreach(var field in choice.Fields)
+        {
+            if(field.Kind=="replacements")
+            {
+                var rows=new StackPanel{Spacing=8};
+                AdvancedFields.Children.Add(new TextBlock{Text=field.Label,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold});
+                AdvancedFields.Children.Add(rows);
+                var add=new Button{Content="Добавить раздел"};
+                add.Click+=(_,_)=>{if(replacementRows.Count<128)AddReplacement(rows);};
+                AdvancedFields.Children.Add(add);AddReplacement(rows);continue;
+            }
+            var box=new TextBox{Header=field.Label,Text=field.Default,HorizontalAlignment=HorizontalAlignment.Stretch};
+            extraFields.Add(field.Key,box);
+            bool multi=field.Kind is "lines" or "files" or "folders";
+            if(multi){box.AcceptsReturn=true;box.TextWrapping=TextWrapping.Wrap;box.MinHeight=80;box.MaxHeight=160;}
+            if(field.Kind is "text" or "lines"){AdvancedFields.Children.Add(box);continue;}
+            AdvancedFields.Children.Add(BrowseRow(box,field.Kind));
+        }
+    }
+    private Grid BrowseRow(TextBox box,string type)
+    {
+        var row=new Grid{ColumnSpacing=8};
+        row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        row.Children.Add(box);
+        var browse=new Button{Content=type is "files" or "folders"?"Добавить…":"Обзор…",VerticalAlignment=VerticalAlignment.Bottom};
+        browse.Click+=async(_,_)=>await PickAdvanced(box,type);
+        Grid.SetColumn(browse,1);row.Children.Add(browse);return row;
+    }
+    private void AddReplacement(StackPanel rows)
+    {
+        var name=new TextBox{Header="Имя раздела"};
+        var image=new TextBox{Header="Образ замены"};
+        var hash=new TextBox{Header="Ожидаемый SHA-256"};
+        var fields=new StackPanel{Spacing=6};
+        fields.Children.Add(name);fields.Children.Add(BrowseRow(image,"file"));fields.Children.Add(hash);
+        var row=(name,image,hash);replacementRows.Add(row);
+        var remove=new Button{Content="Удалить раздел"};
+        remove.Click+=(_,_)=>{replacementRows.Remove(row);rows.Children.Remove(fields);};
+        fields.Children.Add(remove);rows.Children.Add(fields);
+    }
+    private async Task PickAdvanced(TextBox box,string type)
+    {
+        if(closed||running!=null||picking)return;
+        picking=true;RefreshButtons();
+        try
+        {
+            var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if(type is "folder" or "folders" or "output-folder" or "output-file")
+            {
+                var picker=new FolderPicker();picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker,hwnd);
+                var folder=await picker.PickSingleFolderAsync();
+                if(folder==null||closed)return;
+                string path=folder.Path;
+                if(type.StartsWith("output-",StringComparison.Ordinal))path=Path.Combine(path,"romforge-"+Guid.NewGuid().ToString("N")[..8]+(type=="output-file"?".img":""));
+                box.Text=type=="folders"&&box.Text.Trim().Length>0?box.Text.TrimEnd()+"\n"+path:path;
+            }
+            else
+            {
+                var picker=new FileOpenPicker();picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker,hwnd);
+                if(type=="files")
+                {
+                    var files=await picker.PickMultipleFilesAsync();
+                    if(!closed&&files.Count>0)box.Text=string.Join("\n",new[]{box.Text.Trim()}.Concat(files.Select(f=>f.Path)).Where(p=>p.Length>0));
+                }
+                else
+                {
+                    var file=await picker.PickSingleFileAsync();
+                    if(file!=null&&!closed)box.Text=file.Path;
+                }
+            }
+        }
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{picking=false;if(!closed)RefreshButtons();}
     }
     private async void PickDestination(object sender,RoutedEventArgs e)
     {
@@ -208,7 +303,10 @@ public sealed partial class MainWindow : Window
     private async void Run(object sender,RoutedEventArgs e)
     {
         if(closed||running!=null||picking)return;
-        var request=new OperationRequest(SelectedKind,Source.Text.Trim(),Destination.Text.Trim(),Recipe.Text.Trim(),Budget.Text.Trim(),Slot.Text.Trim());
+        int kind=SelectedKind;
+        var fields=extraFields.ToDictionary(x=>x.Key,x=>x.Value.Text,StringComparer.Ordinal);
+        if(kind==42)fields["replacements"]=string.Join("\n",replacementRows.Select(r=>r.Name.Text.Trim()+"\t"+r.Image.Text.Trim()+"\t"+r.Hash.Text.Trim()));
+        var request=new OperationRequest(kind,Source.Text.Trim(),Destination.Text.Trim(),Recipe.Text.Trim(),Budget.Text.Trim(),Slot.Text.Trim());
         using var cts=new CancellationTokenSource();running=cts;
         fullReport=null;RefreshButtons();
         Report.Text="";SummaryList.ItemsSource=null;TechnicalDetails.Visibility=Visibility.Collapsed;ResultMessage.Text="Обработка данных…";Status.Text="Выполняется…";
@@ -217,7 +315,7 @@ public sealed partial class MainWindow : Window
             // No native filesystem work on the UI thread; cancellation is cooperative.
             string result=await Task.Run(async()=>
             {
-                object value=await Operations.ExecuteAsync(request,cts.Token);
+                object value=kind>=32?await AdvancedOperations.ExecuteAsync(kind,fields,cts.Token):await Operations.ExecuteAsync(request,cts.Token);
                 return JsonSerializer.Serialize(value,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
             },cts.Token);
             if(!closed)

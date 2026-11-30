@@ -5,7 +5,7 @@ namespace RomForge.Core;
 public sealed record LinkMaterializationResult(string Directory,int RegularFiles,int Hardlinks,int Symlinks,long ContentBytes,
     string Status,bool MetadataApplied);
 
-/// <summary>Opt-in Linux-only content tree, restricted to internal relative symlinks.
+/// <summary>Opt-in Linux/Windows content tree, restricted to internal relative symlinks.
 /// No ownership, security attributes or special-node creation.</summary>
 public static class LinuxLinkMaterializer
 {
@@ -13,9 +13,13 @@ public static class LinuxLinkMaterializer
     private static extern int Link([MarshalAs(UnmanagedType.LPUTF8Str)]string oldPath,
         [MarshalAs(UnmanagedType.LPUTF8Str)]string newPath);
 
+    [DllImport("kernel32.dll",EntryPoint="CreateHardLinkW",CharSet=CharSet.Unicode,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WindowsHardLink(string newPath,string existingPath,IntPtr reserved);
+
     public static LinkMaterializationResult Materialize(string workspace,string output,long maxBytes,CancellationToken token=default)
     {
-        if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Linux filesystem required for link restoration.");
+        if(!OperatingSystem.IsLinux()&&!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Linux or Windows filesystem required for link restoration.");
         if(maxBytes<0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
         string manifestFile=Path.Combine(workspace,"workspace.json");
@@ -70,6 +74,9 @@ public static class LinuxLinkMaterializer
             int i=e.Path.LastIndexOf('/');string parent=i==0?"/":e.Path[..i];
             if(!map.TryGetValue(parent,out var p)||p.Node.Type!=0x4000)throw new InvalidDataException("Missing ordinary parent directory.");
         }
+        if(OperatingSystem.IsWindows()&&map.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=map.Count)
+            throw new NotSupportedException("Case-colliding paths cannot be restored on Windows.");
+        var directoryLinks=new HashSet<string>(StringComparer.Ordinal);
         // Never resolve links through the host or through another archive link.
         // Allow ".." only when the lexical walk stays inside the materialized tree.
         foreach(var (path,target) in targets)
@@ -97,6 +104,7 @@ public static class LinuxLinkMaterializer
             string final="/"+string.Join("/",components);
             if(!map.TryGetValue(final,out var found)||found.Node.Type is not (0x4000 or 0x8000))
                 throw new NotSupportedException("Unsupported symbolic link target.");
+            if(found.Node.Type==0x4000)directoryLinks.Add(path);
         }
         string stage=output+"."+Guid.NewGuid().ToString("N")+".partial";
         Directory.CreateDirectory(stage);
@@ -116,7 +124,8 @@ public static class LinuxLinkMaterializer
                     if((ulong)new FileInfo(blob).Length!=e.Node.Size||
                         PipelinePaths.Hash(blob,token)!=SuperBuildRecipe.Digest(e.Sha256))
                         throw new InvalidDataException("Alias blob mismatch.");
-                    if(Link(prior,dest)!=0)throw new IOException("Hardlink creation failed: "+Marshal.GetLastPInvokeError());
+                    if(OperatingSystem.IsWindows()? !WindowsHardLink(dest,prior,IntPtr.Zero):Link(prior,dest)!=0)
+                        throw new IOException("Hardlink creation failed: "+Marshal.GetLastPInvokeError());
                     hard++;
                 }
                 else
@@ -129,7 +138,8 @@ public static class LinuxLinkMaterializer
             foreach(var (path,target) in targets)
             {
                 token.ThrowIfCancellationRequested();
-                File.CreateSymbolicLink(Host(path),target);
+                if(OperatingSystem.IsWindows()&&directoryLinks.Contains(path))Directory.CreateSymbolicLink(Host(path),target);
+                else File.CreateSymbolicLink(Host(path),target);
             }
             if(PipelinePaths.Hash(manifestFile,token)!=manifestHash)throw new InvalidDataException("Manifest changed.");
             token.ThrowIfCancellationRequested();Directory.Move(stage,output);

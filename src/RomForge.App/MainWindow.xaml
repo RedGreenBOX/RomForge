@@ -48,7 +48,7 @@
                             <ComboBox Grid.Column="1" x:Name="Operation" Header="Что нужно сделать?" HorizontalAlignment="Stretch" SelectionChanged="OperationChanged"/>
                         </Grid>
                         <TextBlock x:Name="OperationHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <Grid ColumnSpacing="8">
+                        <Grid x:Name="SourceRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <TextBox x:Name="Source" Header="Источник" PlaceholderText="Выберите исходный файл"/>
                             <Button x:Name="SourceFileButton" Grid.Column="1" VerticalAlignment="Bottom" Content="Файл…" Click="PickSource"/>
@@ -69,6 +69,7 @@
                             <TextBox x:Name="Budget" Header="Лимит вывода, ГиБ" Text="32"/>
                             <TextBox Grid.Column="1" x:Name="Slot" Header="Слот Super" Text="0"/>
                         </Grid>
+                        <StackPanel x:Name="AdvancedFields" Spacing="10" Visibility="Collapsed"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
