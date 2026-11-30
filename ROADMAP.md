@@ -6,7 +6,7 @@ The core smoke runner and standalone SuperCompare CLI are implemented. After tra
 - [x] Named smoke groups with aggregate failures and synthetic native filesystem roundtrip fixtures.
 - [x] Confirm successful CI on Windows/Linux and GUI x64/ARM64 (c2f6425).
 - [x] Confirm unified CLI/GUI dev release publication (cd13ac2).
-- [ ] Confirm GUI-only dev release publication and interactive GUI launch.
+- [ ] Confirm GUI-only EXE installer publication, x64 install/uninstall verification, ARM64 installation and interactive GUI launch.
 - [ ] Complete GUI parity for legacy diagnostic commands; replace raw recipe entry with guided editors and structured reports.
 - [ ] Verify actual release artifacts and real onyx firmware roundtrips.
 - [ ] Independent device/region/rollback/AVB and hardware validation; experimental outputs are not flash-approved.

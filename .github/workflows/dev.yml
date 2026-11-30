@@ -20,7 +20,7 @@ jobs:
   build:
     needs: linux-check
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     permissions:
       contents: write
     steps:
@@ -34,7 +34,7 @@ jobs:
         run: dotnet --info
       - name: Run core smoke tests
         run: dotnet run --project tests/RomForge.Smoke -c Release
-      - name: Publish Windows GUI
+      - name: Publish Windows GUI and build installers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -51,19 +51,16 @@ jobs:
               $relative = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
               "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
             } | Set-Content -Encoding utf8 "$output/SHA256SUMS.txt"
-            $archive = Join-Path (Resolve-Path dev).Path "RomForge-GUI-$rid.zip"
-            [IO.Compression.ZipFile]::CreateFromDirectory($root, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
-            $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-            try {
-              if ($null -eq $zip.GetEntry('RomForge.exe') -or $null -eq $zip.GetEntry('SHA256SUMS.txt')) {
-                throw "Incomplete GUI archive for $rid"
-              }
-            } finally { $zip.Dispose() }
+            $architecture = $rid.Substring(4)
+            ./installer/Build.ps1 -Architecture $architecture -Source $output -Output dev -Version "0.1.$env:GITHUB_RUN_NUMBER"
           }
+      - name: Verify x64 installer and uninstall
+        shell: pwsh
+        run: ./installer/Verify.ps1 -Installer dev/RomForge-Setup-x64.exe -Source gui-out/win-x64
       - name: Generate release checksums
         shell: pwsh
         run: |
-          Get-ChildItem dev -File | Where-Object { $_.Extension -eq '.zip' } | Sort-Object Name | ForEach-Object {
+          Get-ChildItem dev -File | Where-Object { $_.Extension -eq '.exe' } | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content -Encoding ascii dev/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -71,7 +68,7 @@ jobs:
         with:
           name: RomForge-dev-packages
           path: |
-            dev/*.zip
+            dev/RomForge-Setup-*.exe
             dev/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 1
@@ -89,7 +86,7 @@ jobs:
             exit 0
           fi
 
-          assets=(dev/RomForge-GUI-win-x64.zip dev/RomForge-GUI-win-arm64.zip dev/SHA256SUMS.txt)
+          assets=(dev/RomForge-Setup-x64.exe dev/RomForge-Setup-arm64.exe dev/SHA256SUMS.txt)
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
               echo "Missing release package: $asset" >&2
@@ -105,15 +102,15 @@ jobs:
             gh release upload dev "${assets[@]}" --clobber
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" \
               -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes complete graphical WinUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
+            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes self-contained graphical EXE installers for x64 and ARM64. No archive extraction required. Unsigned development builds. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
             # Remove only known obsolete assets after the new GUI packages have uploaded.
             existing_assets="$(gh release view dev --json assets --jq '.assets[].name')"
-            for obsolete in RomForge-dev.zip RomForge.SuperCompare-win-x64.exe RomForge.SuperCompare-win-arm64.exe; do
+            for obsolete in RomForge-GUI-win-x64.zip RomForge-GUI-win-arm64.zip RomForge-dev.zip RomForge.SuperCompare-win-x64.exe RomForge.SuperCompare-win-arm64.exe; do
               if grep -Fxq "$obsolete" <<< "$existing_assets"; then
                 gh release delete-asset dev "$obsolete" --yes
               fi
             done
           else
             gh release create dev "${assets[@]}" --target "$GITHUB_SHA" \
-              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes complete graphical WinUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
+              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes self-contained graphical EXE installers for x64 and ARM64. No archive extraction required. Unsigned development builds. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
           fi
