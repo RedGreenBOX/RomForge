@@ -9,7 +9,7 @@ Target stack: .NET 11 / C# 15, WinUI 3 / Windows App SDK 2.7 stable, independent
 
 See [roadmap](ROADMAP.md), [MIK static audit](docs/MIK-AUDIT.md) and [architecture](docs/ARCHITECTURE.md) when added.
 
-The repository contains experimental extraction, filesystem workspace, patching, Super and boot rebuilding, compatibility diagnostics and a first native WinUI 3 GUI. See [GUI instructions](docs/WINDOWS-GUI.md), [CLI pipeline](docs/PORT-PIPELINE.md) and [roadmap](ROADMAP.md). CLI and WinUI x64/ARM64 builds passed CI on commit c2f6425. The automatic dev workflow now builds and publishes CLI executables and complete GUI ZIP archives together; launch and physical device validation remain pending. Do not flash experimental output.
+The repository contains experimental extraction, filesystem workspace, patching, Super and boot rebuilding, compatibility diagnostics and a first native WinUI 3 GUI. See [GUI instructions](docs/WINDOWS-GUI.md), [CLI pipeline](docs/PORT-PIPELINE.md) and [roadmap](ROADMAP.md). RomForge is distributed exclusively as a graphical WinUI application for Windows x64 and ARM64. Download the complete ZIP from [dev releases](../../releases/tag/dev), extract it and launch RomForge.exe. No command-line interface is required for the distributed application. Interactive launch and physical device validation remain pending. Do not flash experimental output.
 
 ## Build and test
 Use the .NET 11 SDK. From the repository root:
@@ -21,4 +21,4 @@ dotnet run --project tests/RomForge.Smoke -c Release -- --list
 dotnet run --project tests/RomForge.Smoke -c Release -- native-writers erofs
 ```
 
-The smoke runner reports all selected groups and returns a nonzero exit code if any fail. Windows GUI builds target x64 and ARM64 separately. Main pushes run Linux and Windows smoke groups once each before publishing four packages together to the rolling [dev prerelease](../../releases/tag/dev), with SHA-256 inventories. Pull requests run Core checks; the standalone GUI workflow is manual-only. Extract the entire GUI ZIP before launching RomForge.exe. CI and device results must be verified before use; checksums are not signatures.
+The smoke runner reports all selected groups and returns a nonzero exit code if any fail. Windows GUI builds target x64 and ARM64 separately. Main pushes run Linux and Windows smoke groups once each before publishing two GUI packages to the rolling [dev prerelease](../../releases/tag/dev), with SHA-256 inventories. The legacy command-line source remains developer-only while GUI coverage is expanded. Pull requests run Core checks; the standalone GUI workflow is manual-only. Extract the entire GUI ZIP before launching RomForge.exe. CI and device results must be verified before use; checksums are not signatures.

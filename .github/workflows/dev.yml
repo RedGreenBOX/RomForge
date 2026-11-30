@@ -34,23 +34,12 @@ jobs:
         run: dotnet --info
       - name: Run core smoke tests
         run: dotnet run --project tests/RomForge.Smoke -c Release
-      - name: Publish Windows CLI
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($rid in @('win-x64', 'win-arm64')) {
-            dotnet publish tools/RomForge.SuperCompare -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o "dev/$rid"
-            if (!(Test-Path "dev/$rid/RomForge.SuperCompare.exe")) {
-              throw "Missing published executable for $rid"
-            }
-            Move-Item "dev/$rid/RomForge.SuperCompare.exe" "dev/RomForge.SuperCompare-$rid.exe"
-          }
       - name: Publish Windows GUI
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path dev -Force | Out-Null
           foreach ($target in @(@{Rid='win-x64';Platform='x64'}, @{Rid='win-arm64';Platform='ARM64'})) {
             $rid = $target.Rid
             $platform = $target.Platform
@@ -74,7 +63,7 @@ jobs:
       - name: Generate release checksums
         shell: pwsh
         run: |
-          Get-ChildItem dev -File | Where-Object { $_.Extension -in '.exe', '.zip' } | Sort-Object Name | ForEach-Object {
+          Get-ChildItem dev -File | Where-Object { $_.Extension -eq '.zip' } | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content -Encoding ascii dev/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -82,7 +71,6 @@ jobs:
         with:
           name: RomForge-dev-packages
           path: |
-            dev/*.exe
             dev/*.zip
             dev/SHA256SUMS.txt
           if-no-files-found: error
@@ -101,7 +89,7 @@ jobs:
             exit 0
           fi
 
-          assets=(dev/RomForge.SuperCompare-win-x64.exe dev/RomForge.SuperCompare-win-arm64.exe dev/RomForge-GUI-win-x64.zip dev/RomForge-GUI-win-arm64.zip dev/SHA256SUMS.txt)
+          assets=(dev/RomForge-GUI-win-x64.zip dev/RomForge-GUI-win-arm64.zip dev/SHA256SUMS.txt)
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
               echo "Missing release package: $asset" >&2
@@ -117,11 +105,15 @@ jobs:
             gh release upload dev "${assets[@]}" --clobber
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" \
               -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes CLI executables and complete GUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
-            if [[ "$(gh release view dev --json assets --jq '.assets[] | select(.name == "RomForge-dev.zip") | .name')" == RomForge-dev.zip ]]; then
-              gh release delete-asset dev RomForge-dev.zip --yes
-            fi
+            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes complete graphical WinUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
+            # Remove only known obsolete assets after the new GUI packages have uploaded.
+            existing_assets="$(gh release view dev --json assets --jq '.assets[].name')"
+            for obsolete in RomForge-dev.zip RomForge.SuperCompare-win-x64.exe RomForge.SuperCompare-win-arm64.exe; do
+              if grep -Fxq "$obsolete" <<< "$existing_assets"; then
+                gh release delete-asset dev "$obsolete" --yes
+              fi
+            done
           else
             gh release create dev "${assets[@]}" --target "$GITHUB_SHA" \
-              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes CLI executables and complete GUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
+              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes complete graphical WinUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
           fi

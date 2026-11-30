@@ -13,9 +13,9 @@ internal static class Operations
         string source=Path.GetFullPath(r.Source);
         string Output()
         {
-            if(string.IsNullOrWhiteSpace(r.Destination))throw new ArgumentException("Укажите новую выходную папку.");
+            if(string.IsNullOrWhiteSpace(r.Destination))throw new ArgumentException("Укажите новый путь результата.");
             string path=Path.GetFullPath(r.Destination);
-            if(Path.Exists(path))throw new IOException("Выходная папка уже существует.");
+            if(Path.Exists(path))throw new IOException("Путь результата уже существует.");
             return path;
         }
         string Recipe()
@@ -46,6 +46,19 @@ internal static class Operations
             case 10:return NativeErofsWriter.Build(source,Output(),NativeErofsRecipe.ReadFile(Recipe()),token);
             case 11:return Ext4LayoutPlanner.PlanWorkspace(source,Budget(),token);
             case 12:return NativeExt4Writer.Build(source,Output(),NativeExt4Recipe.ReadFile(Recipe()),token);
+            case 13:using(var f=File.OpenRead(source))return DtboReader.Read(f);
+            case 14:using(var f=File.OpenRead(source))return new VirtualImageReader(f).ReadBuildProperties(token);
+            case 15:return FirmwareCompatibility.Analyze(CompatibilityRecipe.ReadFile(source),token);
+            case 16:return await OnyxAdaptationPlanner.PrepareAsync(OnyxAdaptationRecipe.ReadFile(source),Output(),token);
+            case 17:return await FirmwarePipeline.RunAsync(Output(),Recipe(),FirmwarePipelineRecipe.ReadFile(source),token);
+            case 18:
+                if(string.IsNullOrWhiteSpace(r.Recipe))throw new ArgumentException("Укажите имя раздела.");
+                return PayloadReader.ExtractFile(source,Output(),r.Recipe,Budget(),token);
+            case 19:
+                if(string.IsNullOrWhiteSpace(r.Destination))throw new ArgumentException("Укажите вторую рабочую область.");
+                return WorkspaceRoundtrip.Compare(ImageWorkspace.ReadManifest(source),ImageWorkspace.ReadManifest(Path.GetFullPath(r.Destination)));
+            case 20:return RamdiskEngine.Inspect(source,256*1024*1024,token);
+            case 21:return await ResizedSuperBuilder.BuildAsync(source,Output(),SuperBuildRecipe.ReadFile(Recipe()),token);
             default:throw new ArgumentException("Выберите операцию.");
         }
     }

@@ -2,65 +2,97 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="RomForge">
-    <Grid Padding="24" RowSpacing="16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-        <StackPanel Spacing="4">
-            <TextBlock Text="RomForge" Style="{StaticResource TitleTextBlockStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Мастер портирования / проекты" Click="OpenWizard"/><Button Content="Инструменты IMG / Super" Click="OpenTools"/><Button Content="Pipeline / инструменты" Click="OpenPipeline"/></StackPanel>
-            <TextBlock Text="Android ROM engineering · POCO F7 / onyx" Opacity="0.7"/>
-            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                Title="Экспериментальный режим" Message="Подготовка образов без автоматической прошивки."/>
-        </StackPanel>
-        <ScrollViewer x:Name="InputForm" Grid.Row="1" MaxHeight="340" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="10">
-                <ComboBox x:Name="Operation" Header="Операция" HorizontalAlignment="Stretch" SelectedIndex="0">
-                    <ComboBoxItem Content="Определение формата"/>
-                    <ComboBoxItem Content="Импорт ROM"/>
-                    <ComboBoxItem Content="Анализ файловой системы"/>
-                    <ComboBoxItem Content="Анализ Boot / Vendor Boot"/>
-                    <ComboBoxItem Content="Анализ AVB"/>
-                    <ComboBoxItem Content="Анализ Super (RAW)"/>
-                    <ComboBoxItem Content="Экспорт рабочей области"/>
-                    <ComboBoxItem Content="Патч рабочей области"/>
-                    <ComboBoxItem Content="Пересборка раздела"/>
-                    <ComboBoxItem Content="Port Pipeline"/>
-                    <ComboBoxItem Content="Нативная сборка EROFS"/>
-                    <ComboBoxItem Content="План структуры EXT4"/>
-                    <ComboBoxItem Content="Нативная сборка EXT4"/>
-                </ComboBox>
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBox x:Name="Source" Header="Исходный файл или рабочая область"/>
-                    <Button Grid.Column="1" VerticalAlignment="Bottom" Content="Файл…" Click="PickSource"/>
-                    <Button Grid.Column="2" VerticalAlignment="Bottom" Content="Папка…" Click="PickWorkspace"/>
-                </Grid>
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBox x:Name="Recipe" Header="JSON-рецепт (для операций сборки и патчей)"/>
-                    <Button Grid.Column="1" VerticalAlignment="Bottom" Content="Обзор…" Click="PickRecipe"/>
-                </Grid>
-                <TextBox x:Name="Destination" Header="Новый путь результата (папка или IMG для нативной сборки)"/>
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <TextBox x:Name="Budget" Header="Лимит вывода, ГиБ" Text="32"/>
-                    <TextBox Grid.Column="1" x:Name="Slot" Header="Слот Super" Text="0"/>
-                </Grid>
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="20" ColumnSpacing="20" RowSpacing="14">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="228"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="14">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="RomForge" FontSize="28" FontWeight="SemiBold"/>
+                        <TextBlock Text="Студия Android ROM" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                    <TextBlock Text="РАБОЧАЯ ОБЛАСТЬ" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <Button Click="OpenWizard" HorizontalAlignment="Stretch" Padding="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10"><SymbolIcon Symbol="Add"/><TextBlock Text="Проекты и порты"/></StackPanel>
+                    </Button>
+                    <Button Click="OpenTools" HorizontalAlignment="Stretch" Padding="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10"><SymbolIcon Symbol="OpenFile"/><TextBlock Text="Образы и разделы"/></StackPanel>
+                    </Button>
+                    <Button Click="OpenPipeline" HorizontalAlignment="Stretch" Padding="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10"><SymbolIcon Symbol="Setting"/><TextBlock Text="Сборка Super"/></StackPanel>
+                    </Button>
+                    <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                    <TextBlock Text="Целевое устройство" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+                    <TextBlock Text="POCO F7" FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock Text="onyx · ARM64" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Экспериментально" Message="Не прошивать без проверки совместимости."/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+        <Grid Grid.Column="1" RowSpacing="12">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <StackPanel Spacing="4">
+                <TextBlock Text="Работа с прошивками" Style="{StaticResource TitleTextBlockStyle}"/>
+                <TextBlock Text="Выберите задачу, источник и параметры. Все операции выполняются непосредственно в приложении." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
-        </ScrollViewer>
-        <Grid Grid.Row="2" RowSpacing="6">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <TextBlock Text="Отчёт операции" Style="{StaticResource SubtitleTextBlockStyle}"/>
-            <TextBox Grid.Row="1" x:Name="Report" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
-                FontFamily="Consolas" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+            <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
+                <ScrollViewer x:Name="InputForm" MaxHeight="380" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="10">
+                        <ComboBox x:Name="Operation" Header="Что нужно сделать?" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OperationChanged">
+                            <ComboBoxItem Content="Определение формата"/><ComboBoxItem Content="Импорт ROM"/><ComboBoxItem Content="Анализ файловой системы"/>
+                            <ComboBoxItem Content="Анализ Boot / Vendor Boot"/><ComboBoxItem Content="Анализ AVB"/><ComboBoxItem Content="Анализ Super (RAW)"/>
+                            <ComboBoxItem Content="Экспорт рабочей области"/><ComboBoxItem Content="Патч рабочей области"/><ComboBoxItem Content="Пересборка раздела"/>
+                            <ComboBoxItem Content="Сборка по рецепту портирования"/><ComboBoxItem Content="Нативная сборка EROFS"/><ComboBoxItem Content="План структуры EXT4"/><ComboBoxItem Content="Нативная сборка EXT4"/>
+                            <ComboBoxItem Content="Анализ DTBO"/><ComboBoxItem Content="Свойства Android из образа"/><ComboBoxItem Content="Проверка совместимости прошивок"/>
+                            <ComboBoxItem Content="Подготовка порта POCO F7"/><ComboBoxItem Content="Сборка комплекта прошивки"/><ComboBoxItem Content="Извлечение раздела из Payload"/>
+                            <ComboBoxItem Content="Сравнение рабочих областей"/><ComboBoxItem Content="Анализ Ramdisk"/><ComboBoxItem Content="Пересборка разметки Super"/>
+                        </ComboBox>
+                        <TextBlock x:Name="OperationHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="Source" Header="Источник" PlaceholderText="Выберите исходный файл"/>
+                            <Button x:Name="SourceFileButton" Grid.Column="1" VerticalAlignment="Bottom" Content="Файл…" Click="PickSource"/>
+                            <Button x:Name="SourceFolderButton" Grid.Column="2" VerticalAlignment="Bottom" Content="Папка…" Click="PickWorkspace"/>
+                        </Grid>
+                        <Grid x:Name="RecipeRow" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="Recipe" Header="Рецепт"/>
+                            <Button x:Name="RecipeBrowse" Grid.Column="1" VerticalAlignment="Bottom" Content="Обзор…" Click="PickRecipe"/>
+                        </Grid>
+                        <Grid x:Name="DestinationRow" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="Destination" Header="Результат"/>
+                            <Button Grid.Column="1" VerticalAlignment="Bottom" Content="Обзор…" Click="PickDestination"/>
+                        </Grid>
+                        <Grid x:Name="LimitsRow" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="Budget" Header="Лимит вывода, ГиБ" Text="32"/>
+                            <TextBox Grid.Column="1" x:Name="Slot" Header="Слот Super" Text="0"/>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+            <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="Результат операции" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                        <TextBlock x:Name="ResultMessage" Text="Здесь появятся результаты обработки." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <ItemsControl x:Name="SummaryList">
+                            <ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,3"/></DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Expander x:Name="TechnicalDetails" Header="Технические сведения (JSON)" HorizontalAlignment="Stretch" Visibility="Collapsed">
+                            <TextBox x:Name="Report" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="240" FontFamily="Consolas" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                        </Expander>
+                        <Button x:Name="SaveReportButton" Content="Сохранить полный отчёт…" Click="SaveReport" IsEnabled="False"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
         </Grid>
-        <Grid Grid.Row="3" ColumnSpacing="12">
+        <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="12">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Button x:Name="RunButton" Content="Выполнить" Click="Run" Style="{StaticResource AccentButtonStyle}"/>
+            <Button x:Name="RunButton" Content="Выполнить операцию" Click="Run" Style="{StaticResource AccentButtonStyle}" Padding="20,10"/>
             <Button Grid.Column="1" x:Name="CancelButton" Content="Отмена" IsEnabled="False" Click="Cancel"/>
             <ProgressRing Grid.Column="2" x:Name="Busy" Width="24" Height="24" IsActive="False"/>
             <TextBlock Grid.Column="3" x:Name="Status" Text="Готово к работе" VerticalAlignment="Center" TextWrapping="Wrap"/>
