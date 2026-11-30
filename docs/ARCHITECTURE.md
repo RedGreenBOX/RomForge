@@ -1,5 +1,5 @@
 # Architecture decision
-Use .NET 11 and C# 15 stable; target WinUI 3 with Windows App SDK 2.7.0 stable (2026-11-17), pending Windows integration tests. Core stays independent of Windows UI, so CLI and tests can run cross-platform. Do not use preview SDKs.
+Use .NET 11 and C# 15 stable; target WinUI 3 with Windows App SDK 2.7.0 stable (2026-11-17), pending Windows integration tests. Core stays independent of Windows UI so developer tests can run cross-platform. The only end-user application is the native WinUI GUI; the former CLI project has been removed. Do not use preview SDKs.
 - App: MVVM, Fluent UI, accessible Russian/English strings, x64/ARM64.
 - Core: import/probe, structured manifests, immutable source hashes, transactional resumable stages, cancellation, bounded parallel I/O.
 - Backends: verified native Windows tools first; isolated WSL2 Linux workspace on ext4 for metadata-sensitive tasks (UID/GID, modes, xattrs, symlinks, capabilities, SELinux labels, hardlinks). Never use NTFS extraction as authoritative build tree.

@@ -113,7 +113,9 @@ public static class RecipeEditorCatalog
             else if(node.ValueKind==JsonValueKind.Array)foreach(var item in node.EnumerateArray())Unique(item);
         }
         Unique(document.RootElement);
-        return (JsonObject)definition.Root.Normalize(JsonNode.Parse(document.RootElement.GetRawText()))!;
+        var result=(JsonObject)definition.Root.Normalize(JsonNode.Parse(document.RootElement.GetRawText()))!;
+        if(result["schemaVersion"]?.GetValue<int>()!=1)throw new InvalidDataException("Unsupported recipe schema.");
+        return result;
     }
     public static void SaveNew(RecipeDefinition definition,JsonNode value,string path)
     {

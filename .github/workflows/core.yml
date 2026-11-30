@@ -34,9 +34,6 @@ jobs:
         run: dotnet build tests/RomForge.Smoke/RomForge.Smoke.csproj --configuration Release
       - name: Run all smoke groups
         run: dotnet run --project tests/RomForge.Smoke/RomForge.Smoke.csproj --configuration Release --no-build
-      - name: Build CLI
-        if: ${{ !cancelled() }}
-        run: dotnet build tools/RomForge.SuperCompare/RomForge.SuperCompare.csproj --configuration Release
       - name: Dependency vulnerability inventory
         if: ${{ !cancelled() }}
         run: dotnet package list --project src/RomForge.Core/RomForge.Core.csproj --include-transitive --vulnerable --format json

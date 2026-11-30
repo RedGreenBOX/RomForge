@@ -14,6 +14,7 @@ internal sealed class RecipeEditorWindow : Window
     private readonly StackPanel form=new(){Spacing=12};
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
     private readonly Button save=new(){Content="Сохранить и использовать"};
+    private readonly TextBox outputName=new(){Header="Имя нового файла рецепта"};
     private readonly ScrollViewer scroll;
     private readonly string? original;
     private readonly Action<string> completed;
@@ -45,7 +46,7 @@ internal sealed class RecipeEditorWindow : Window
         commands.Children.Add(open);commands.Children.Add(example);commands.Children.Add(empty);top.Children.Add(commands);
         root.Children.Add(top);
         scroll=new ScrollViewer{Content=form,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);root.Children.Add(scroll);
-        var bottom=new StackPanel{Spacing=8};bottom.Children.Add(status);
+        var bottom=new StackPanel{Spacing=8};outputName.Text=id+"-new.json";bottom.Children.Add(outputName);bottom.Children.Add(status);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         var cancel=new Button{Content="Закрыть"};buttons.Children.Add(save);buttons.Children.Add(cancel);bottom.Children.Add(buttons);Grid.SetRow(bottom,2);root.Children.Add(bottom);
         Content=root;Closed+=(_,_)=>closed=true;
@@ -122,7 +123,7 @@ internal sealed class RecipeEditorWindow : Window
             var add=new Button{Content="Добавить элемент"};
             add.Click+=(_,_)=>Try(()=>Add(field.Item.NewValue(true)));
             panel.Children.Add(add);
-            return new(new Border{Padding=new Thickness(12),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=(Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],Child=panel},
+            return new(new Border{Padding=new Thickness(12),CornerRadius=new CornerRadius(8),Child=panel},
                 ()=>new JsonArray(entries.Select(e=>e.Read()).ToArray()));
         }
         if(field.Children.Count>0)
@@ -173,7 +174,7 @@ internal sealed class RecipeEditorWindow : Window
     }
     private void SetBusy(bool value)
     {
-        busy=value;scroll.IsEnabled=!value;save.IsEnabled=!value;
+        busy=value;scroll.IsEnabled=!value;save.IsEnabled=!value;outputName.IsEnabled=!value;
     }
     private async Task Pick(TextBox box,bool folder)
     {
@@ -215,13 +216,14 @@ internal sealed class RecipeEditorWindow : Window
         try
         {
             var value=editor.Read()??throw new InvalidDataException("Пустой рецепт.");
-            var picker=new FileSavePicker{SuggestedFileName=definition.Id+"-new"};picker.FileTypeChoices.Add("Рецепт RomForge",new[]{".json"});
+            string name=outputName.Text.Trim();
+            if(name.Length is <6 or >128||!name.EndsWith(".json",StringComparison.OrdinalIgnoreCase)||
+                name!=Path.GetFileName(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name.StartsWith('.'))
+                throw new ArgumentException("Укажите корректное имя нового файла .json.");
+            var picker=new FolderPicker();picker.FileTypeFilter.Add("*");
             WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
-            var file=await picker.PickSaveFileAsync();if(file==null||closed)return;
-            // FileSavePicker can create an empty placeholder. Never overwrite existing nonempty data.
-            string path=file.Path;
-            // Use a new sibling when the picker reserved an empty file or selected an existing file.
-            if(Path.Exists(path))path=Path.Combine(Path.GetDirectoryName(path)!,Path.GetFileNameWithoutExtension(path)+"-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            var folder=await picker.PickSingleFolderAsync();if(folder==null||closed)return;
+            string path=Path.Combine(folder.Path,name);
             RecipeEditorCatalog.SaveNew(definition,value,path);
             completed(path);Close();
         }
