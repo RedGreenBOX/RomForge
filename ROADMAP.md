@@ -1,10 +1,11 @@
 # Roadmap
-The core smoke runner and standalone SuperCompare CLI are implemented. GitHub Actions is configured to build Windows dev releases, but recent runs failed before usable logs were available; successful compilation and device validation remain pending.
+The core smoke runner and standalone SuperCompare CLI are implemented. After transfer to RedGreenBOX, Linux and Windows smoke groups (17/17 each), CLI dev publication and both WinUI architectures succeeded at commit c2f6425. The unified release workflow still needs its first successful run. Device validation remains pending.
 
 ## Verification status
 - [x] Static audit and hardening passes across format readers, archive import, workspace/pipeline, native writers and GUI cancellation.
 - [x] Named smoke groups with aggregate failures and synthetic native filesystem roundtrip fixtures.
-- [ ] Confirm successful CI on Windows/Linux and GUI x64/ARM64.
+- [x] Confirm successful CI on Windows/Linux and GUI x64/ARM64 (c2f6425).
+- [ ] Confirm unified CLI/GUI dev release publication and interactive GUI launch.
 - [ ] Verify actual release artifacts and real onyx firmware roundtrips.
 - [ ] Independent device/region/rollback/AVB and hardware validation; experimental outputs are not flash-approved.
 

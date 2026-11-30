@@ -1,11 +1,5 @@
 name: Windows GUI build
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'profiles/**'
-      - '.github/workflows/gui.yml'
   workflow_dispatch:
 permissions:
   contents: read

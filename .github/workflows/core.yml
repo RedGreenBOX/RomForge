@@ -1,8 +1,13 @@
 name: Core smoke checks
 on:
-  push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      runners:
+        description: JSON array of runner labels
+        type: string
+        default: '["windows-latest","ubuntu-latest"]'
 permissions:
   contents: read
 concurrency:
@@ -13,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(inputs.runners || '["windows-latest","ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

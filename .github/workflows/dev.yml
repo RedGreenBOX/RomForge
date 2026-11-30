@@ -9,10 +9,18 @@ concurrency:
   group: romforge-dev-release
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
+  linux-check:
+    uses: ./.github/workflows/core.yml
+    with:
+      runners: '["ubuntu-latest"]'
   build:
+    needs: linux-check
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -38,18 +46,44 @@ jobs:
             }
             Move-Item "dev/$rid/RomForge.SuperCompare.exe" "dev/RomForge.SuperCompare-$rid.exe"
           }
-      - name: Generate executable checksums
+      - name: Publish Windows GUI
         shell: pwsh
         run: |
-          Get-ChildItem dev/*.exe | Sort-Object Name | ForEach-Object {
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($target in @(@{Rid='win-x64';Platform='x64'}, @{Rid='win-arm64';Platform='ARM64'})) {
+            $rid = $target.Rid
+            $platform = $target.Platform
+            $output = "gui-out/$rid"
+            dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r $rid "-p:Platform=$platform" --self-contained true -o $output
+            if (!(Test-Path "$output/RomForge.exe")) { throw "Missing GUI executable for $rid" }
+            $root = (Resolve-Path $output).Path
+            Get-ChildItem $root -File -Recurse | Sort-Object FullName | ForEach-Object {
+              $relative = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
+              "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
+            } | Set-Content -Encoding utf8 "$output/SHA256SUMS.txt"
+            $archive = Join-Path (Resolve-Path dev).Path "RomForge-GUI-$rid.zip"
+            [IO.Compression.ZipFile]::CreateFromDirectory($root, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
+            $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+            try {
+              if ($null -eq $zip.GetEntry('RomForge.exe') -or $null -eq $zip.GetEntry('SHA256SUMS.txt')) {
+                throw "Incomplete GUI archive for $rid"
+              }
+            } finally { $zip.Dispose() }
+          }
+      - name: Generate release checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dev -File | Where-Object { $_.Extension -in '.exe', '.zip' } | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content -Encoding ascii dev/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/main'
         with:
-          name: RomForge-CLI-dev
+          name: RomForge-dev-packages
           path: |
             dev/*.exe
+            dev/*.zip
             dev/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 1
@@ -67,10 +101,10 @@ jobs:
             exit 0
           fi
 
-          assets=(dev/RomForge.SuperCompare-win-x64.exe dev/RomForge.SuperCompare-win-arm64.exe dev/SHA256SUMS.txt)
+          assets=(dev/RomForge.SuperCompare-win-x64.exe dev/RomForge.SuperCompare-win-arm64.exe dev/RomForge-GUI-win-x64.zip dev/RomForge-GUI-win-arm64.zip dev/SHA256SUMS.txt)
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
-              echo "Missing executable: $asset" >&2
+              echo "Missing release package: $asset" >&2
               exit 1
             fi
           done
@@ -83,11 +117,11 @@ jobs:
             gh release upload dev "${assets[@]}" --clobber
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" \
               -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA."
+            gh release edit dev --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes CLI executables and complete GUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
             if [[ "$(gh release view dev --json assets --jq '.assets[] | select(.name == "RomForge-dev.zip") | .name')" == RomForge-dev.zip ]]; then
               gh release delete-asset dev RomForge-dev.zip --yes
             fi
           else
             gh release create dev "${assets[@]}" --target "$GITHUB_SHA" \
-              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA."
+              --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes CLI executables and complete GUI ZIP packages for x64 and ARM64. Extract the whole GUI archive before launching RomForge.exe. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
           fi
