@@ -59,6 +59,20 @@ internal static class Operations
                 return WorkspaceRoundtrip.Compare(ImageWorkspace.ReadManifest(source),ImageWorkspace.ReadManifest(Path.GetFullPath(r.Destination)));
             case 20:return RamdiskEngine.Inspect(source,256*1024*1024,token);
             case 21:return await ResizedSuperBuilder.BuildAsync(source,Output(),SuperBuildRecipe.ReadFile(Recipe()),token);
+            case 22:using(var f=File.OpenText(source))return FstabReader.Read(f);
+            case 23:using(var f=File.OpenText(source))return BuildPropertyReader.Read(f);
+            case 24:using(var f=File.OpenText(source))return KernelConfigReader.Read(f);
+            case 25:using(var f=File.OpenRead(source))return VintfInventory.Read(f);
+            case 26:using(var f=File.OpenRead(source))return ElfInspector.Read(f);
+            case 27:using(var f=File.OpenText(source))return FileContextsReader.Read(f);
+            case 28:return ImageWorkspace.Materialize(source,Output(),Budget(),token);
+            case 29:
+                if(string.IsNullOrWhiteSpace(r.Recipe))throw new ArgumentException("Укажите точку монтирования.");
+                return AndroidMetadataExporter.Export(ImageWorkspace.ReadManifest(source),r.Recipe,Output(),token);
+            case 30:
+                if(string.IsNullOrWhiteSpace(r.Recipe))throw new ArgumentException("Укажите название секции Boot.");
+                return BootRepacker.Extract(source,r.Recipe,Output(),Budget(),token);
+            case 31:return RamdiskEngine.Repack(source,Output(),RamdiskEditRecipe.ReadFile(Recipe()),token);
             default:throw new ArgumentException("Выберите операцию.");
         }
     }

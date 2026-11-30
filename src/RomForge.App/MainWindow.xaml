@@ -40,15 +40,13 @@
             <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
                 <ScrollViewer x:Name="InputForm" MaxHeight="380" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="10">
-                        <ComboBox x:Name="Operation" Header="Что нужно сделать?" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OperationChanged">
-                            <ComboBoxItem Content="Определение формата"/><ComboBoxItem Content="Импорт ROM"/><ComboBoxItem Content="Анализ файловой системы"/>
-                            <ComboBoxItem Content="Анализ Boot / Vendor Boot"/><ComboBoxItem Content="Анализ AVB"/><ComboBoxItem Content="Анализ Super (RAW)"/>
-                            <ComboBoxItem Content="Экспорт рабочей области"/><ComboBoxItem Content="Патч рабочей области"/><ComboBoxItem Content="Пересборка раздела"/>
-                            <ComboBoxItem Content="Сборка по рецепту портирования"/><ComboBoxItem Content="Нативная сборка EROFS"/><ComboBoxItem Content="План структуры EXT4"/><ComboBoxItem Content="Нативная сборка EXT4"/>
-                            <ComboBoxItem Content="Анализ DTBO"/><ComboBoxItem Content="Свойства Android из образа"/><ComboBoxItem Content="Проверка совместимости прошивок"/>
-                            <ComboBoxItem Content="Подготовка порта POCO F7"/><ComboBoxItem Content="Сборка комплекта прошивки"/><ComboBoxItem Content="Извлечение раздела из Payload"/>
-                            <ComboBoxItem Content="Сравнение рабочих областей"/><ComboBoxItem Content="Анализ Ramdisk"/><ComboBoxItem Content="Пересборка разметки Super"/>
-                        </ComboBox>
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <ComboBox x:Name="Category" Header="Раздел инструментов" HorizontalAlignment="Stretch" SelectionChanged="CategoryChanged">
+                                <ComboBoxItem Content="Все операции"/><ComboBoxItem Content="Импорт и образы"/><ComboBoxItem Content="Рабочие области"/><ComboBoxItem Content="Boot и AVB"/><ComboBoxItem Content="Совместимость"/><ComboBoxItem Content="Сборка и портирование"/>
+                            </ComboBox>
+                            <ComboBox Grid.Column="1" x:Name="Operation" Header="Что нужно сделать?" HorizontalAlignment="Stretch" SelectionChanged="OperationChanged"/>
+                        </Grid>
                         <TextBlock x:Name="OperationHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
