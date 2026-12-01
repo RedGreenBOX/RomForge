@@ -27,21 +27,8 @@ public static class SuperImageOperations
             return await operation(sourceStream,kind);
         }
         if(kind!=ImageKind.Sparse)throw new InvalidDataException("Expected RAW or Sparse Super.");
-        var work=Directory.CreateTempSubdirectory("romforge-super-");
-        try
-        {
-            var raw=Path.Combine(work.FullName,"super.raw.img");
-            long limit=Math.Min(maxBytes,new DriveInfo(Path.GetPathRoot(work.FullName)!).AvailableFreeSpace);
-            // The same open handle used for identification supplies the expansion.
-            using(var expanded=new FileStream(raw,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.SequentialScan))
-            {
-                SparseConverter.Expand(sourceStream,expanded,limit,token);
-                expanded.Flush(true);
-            }
-            await using var image=File.OpenRead(raw);
-            return await operation(image,kind);
-        }
-        finally{work.Delete(recursive:true);}
+        using var virtualImage=SparseImageStream.Open(sourceStream,maxBytes,token,leaveOpen:true);
+        return await operation(virtualImage,kind);
     }
     public static Task<SuperMetadata> InspectAsync(string source,uint slot,long maxBytes,CancellationToken token=default)=>
         WithRawAsync(source,maxBytes,(image,_)=>Task.FromResult(SuperMetadataReader.Read(image,slot)),token);

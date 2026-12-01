@@ -18,6 +18,14 @@ internal static class SuperDesktopChecks
             var extracted=await SuperImageOperations.ExtractAsync(b,output,1,["system_a"],65536);
             if(extracted.Count!=1||extracted.Bytes!=4096||File.ReadAllBytes(Path.Combine(output,"system_a.img"))[0]!=1)
                 throw new Exception("Super extraction mismatch.");
+            string sparse=Path.Combine(dir.FullName,"sparse.img");
+            SparseConverter.EncodeFile(b,sparse);
+            var equivalent=await SuperImageOperations.CompareAsync(b,sparse,1,65536);
+            if(!equivalent.Matches||equivalent.Rebuilt.Format!="sparse")throw new Exception("Virtual Super comparison mismatch.");
+            var sparseOutput=Path.Combine(dir.FullName,"sparse-extracted");
+            await SuperImageOperations.ExtractAsync(sparse,sparseOutput,1,["system_a"],65536);
+            if(!File.ReadAllBytes(Path.Combine(output,"system_a.img")).SequenceEqual(File.ReadAllBytes(Path.Combine(sparseOutput,"system_a.img"))))
+                throw new Exception("Virtual Super extraction mismatch.");
             string invalid=Path.Combine(dir.FullName,"invalid");
             try{await SuperImageOperations.ExtractAsync(a,invalid,1,["system_a","system_a"],65536);throw new Exception("Duplicate partition accepted.");}
             catch(InvalidDataException){if(Directory.Exists(invalid))throw new Exception("Invalid output published.");}

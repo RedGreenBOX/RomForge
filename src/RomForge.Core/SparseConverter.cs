@@ -24,7 +24,7 @@ public static partial class SparseConverter
         }
         return slices;
     }
-    private static uint UpdateCrc(uint crc,ReadOnlySpan<byte> data)
+    internal static uint UpdateCrc(uint crc,ReadOnlySpan<byte> data)
     {
         var t=Slices;
         while(data.Length>=8)
