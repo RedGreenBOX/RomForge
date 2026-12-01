@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 namespace RomForge.Core;
@@ -73,8 +74,15 @@ public static class BootImageReader
         if(section.Offset<0||section.Size<0||section.Size>maxBytes||section.Offset>image.Length||section.Size>image.Length-section.Offset)
             throw new InvalidDataException("Invalid boot section range.");
         token.ThrowIfCancellationRequested();
-        image.Position=section.Offset;byte[] buffer=new byte[1024*1024];long left=section.Size;
-        while(left>0){token.ThrowIfCancellationRequested();int n=(int)Math.Min(left,buffer.Length);image.ReadExactly(buffer.AsSpan(0,n));output.Write(buffer,0,n);left-=n;}
+        image.Position=section.Offset;long left=section.Size;
+        if(left==0)return;
+        int size=(int)Math.Min(left,1024*1024);
+        byte[] buffer=ArrayPool<byte>.Shared.Rent(size);
+        try
+        {
+            while(left>0){token.ThrowIfCancellationRequested();int n=(int)Math.Min(left,size);image.ReadExactly(buffer.AsSpan(0,n));output.Write(buffer,0,n);left-=n;}
+        }
+        finally{ArrayPool<byte>.Shared.Return(buffer);}
     }
     private static long Align(long n,uint page)=>checked((n+page-1)/page*page);
     private static uint U32(ReadOnlySpan<byte> b,int p)=>BinaryPrimitives.ReadUInt32LittleEndian(b[p..]);

@@ -16,12 +16,15 @@ public static class SuperImageOperations
         token.ThrowIfCancellationRequested();
         if(maxBytes<=0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
         source=Path.GetFullPath(source);ImageWorkspace.Ordinary(source);
-        var kind=await ImageProbe.IdentifyFileAsync(source,token);
+        await using var sourceStream=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous);
+        byte[] prefix=new byte[12288];
+        int count=await sourceStream.ReadAtLeastAsync(prefix.AsMemory(),prefix.Length,false,token);
+        var kind=ImageProbe.Identify(prefix.AsSpan(0,count));
+        sourceStream.Position=0;
         if(kind==ImageKind.Super)
         {
-            await using var image=File.OpenRead(source);
-            if(image.Length>maxBytes)throw new InvalidDataException("Super exceeds byte limit.");
-            return await operation(image,kind);
+            if(sourceStream.Length>maxBytes)throw new InvalidDataException("Super exceeds byte limit.");
+            return await operation(sourceStream,kind);
         }
         if(kind!=ImageKind.Sparse)throw new InvalidDataException("Expected RAW or Sparse Super.");
         var work=Directory.CreateTempSubdirectory("romforge-super-");
@@ -29,7 +32,12 @@ public static class SuperImageOperations
         {
             var raw=Path.Combine(work.FullName,"super.raw.img");
             long limit=Math.Min(maxBytes,new DriveInfo(Path.GetPathRoot(work.FullName)!).AvailableFreeSpace);
-            SparseConverter.ExpandFile(source,raw,limit,token);
+            // The same open handle used for identification supplies the expansion.
+            using(var expanded=new FileStream(raw,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.SequentialScan))
+            {
+                SparseConverter.Expand(sourceStream,expanded,limit,token);
+                expanded.Flush(true);
+            }
             await using var image=File.OpenRead(raw);
             return await operation(image,kind);
         }

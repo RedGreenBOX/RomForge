@@ -54,6 +54,12 @@ internal static class PatchCodecChecks
             Reject<InvalidDataException>(()=>FilePatchEngine.Apply(P("source"),P("bad"),Hash(a),Hash(b),[new(1,"6263","5859"),new(2,"63","59")],100));
             Reject<OperationCanceledException>(()=>FilePatchEngine.Apply(P("source"),P("bad"),Hash(a),Hash(b),[new(1,"6263","5859")],100,new CancellationToken(true)));
             Check(!File.Exists(P("bad"))&&!root.EnumerateFiles("*.partial").Any());
+            var big=new byte[2*1024*1024+9];new Random(43).NextBytes(big);
+            var changed=(byte[])big.Clone();Array.Fill(changed,(byte)0x77,3,1024*1024);
+            File.WriteAllBytes(P("large"),big);
+            var largePatch=new BytePatch(3,Convert.ToHexString(big.AsSpan(3,1024*1024)),Convert.ToHexString(changed.AsSpan(3,1024*1024)));
+            var bigResult=FilePatchEngine.Apply(P("large"),P("large-out"),Hash(big),Hash(changed),[largePatch],big.Length);
+            Check(bigResult.AfterSha256.Equals(Hash(changed),StringComparison.OrdinalIgnoreCase)&&File.ReadAllBytes(P("large-out")).SequenceEqual(changed));
         }
         finally{root.Delete(true);}
         byte[] ext=new byte[16*1024];W16(ext,1080,0xef53);W32(ext,1024,16);W32(ext,1028,16);W32(ext,1044,1);W32(ext,1056,16);W32(ext,1064,16);W32(ext,2056,3);
@@ -64,6 +70,6 @@ internal static class PatchCodecChecks
         var fs=new Ext4Reader(new MemoryStream(ext));
         Check(fs.ReadAllXattrs(2).Single().ValueBase64=="dGVzdA==");
         W16(ext,entry+2,32);Reject<InvalidDataException>(()=>fs.ReadAllXattrs(2));
-        Console.WriteLine("43 patch, codec and external xattr checks passed");
+        Console.WriteLine("44 patch, codec and external xattr checks passed");
     }
 }

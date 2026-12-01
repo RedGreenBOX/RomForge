@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 namespace RomForge.Core;
 public sealed record BytePatch(long Offset,string ExpectedHex,string ReplacementHex);
@@ -8,6 +9,7 @@ public static class FilePatchEngine
     public static FilePatchResult Apply(string source,string destination,string expectedSourceSha256,
         string expectedResultSha256,IReadOnlyList<BytePatch> patches,long maxBytes,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         if(maxBytes<0||patches.Count is <1 or >10000)throw new ArgumentException("Invalid patch limits.");
         byte[] Digest(string hex)
         {
@@ -30,7 +32,7 @@ public static class FilePatchEngine
         if(Path.Exists(destination))throw new IOException("Destination already exists.");
         if((File.GetAttributes(source)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked source.");
         string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";
-        bool created=false;
+        bool created=false;byte[]? rented=null;
         try
         {
             using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read);
@@ -43,7 +45,8 @@ public static class FilePatchEngine
                     throw new InvalidDataException("Overlapping or out-of-bounds patch.");
                 end=p.Offset+p.Expected.Length;
             }
-            byte[] buffer=new byte[1024*1024];
+            int capacity=(int)Math.Clamp(size,1,1024*1024);
+            byte[] buffer=rented=ArrayPool<byte>.Shared.Rent(capacity);
             using var originalHash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             using var resultHash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
@@ -54,16 +57,23 @@ public static class FilePatchEngine
                     while(count>0)
                     {
                         token.ThrowIfCancellationRequested();
-                        int n=(int)Math.Min(count,buffer.Length);input.ReadExactly(buffer.AsSpan(0,n));
+                        int n=(int)Math.Min(count,capacity);input.ReadExactly(buffer.AsSpan(0,n));
                         originalHash.AppendData(buffer,0,n);resultHash.AppendData(buffer,0,n);output.Write(buffer,0,n);count-=n;
                     }
                 }
                 foreach(var p in ordered)
                 {
                     Copy(p.Offset-input.Position);token.ThrowIfCancellationRequested();
-                    byte[] actual=new byte[p.Expected.Length];input.ReadExactly(actual);
-                    if(!actual.AsSpan().SequenceEqual(p.Expected))throw new InvalidDataException("Patch precondition mismatch.");
-                    originalHash.AppendData(actual);resultHash.AppendData(p.Replacement);output.Write(p.Replacement);
+                    for(int offset=0;offset<p.Expected.Length;)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int n=Math.Min(capacity,p.Expected.Length-offset);
+                        input.ReadExactly(buffer.AsSpan(0,n));
+                        if(!buffer.AsSpan(0,n).SequenceEqual(p.Expected.AsSpan(offset,n)))
+                            throw new InvalidDataException("Patch precondition mismatch.");
+                        originalHash.AppendData(buffer,0,n);offset+=n;
+                    }
+                    resultHash.AppendData(p.Replacement);output.Write(p.Replacement);
                 }
                 Copy(size-input.Position);
                 if(input.ReadByte()!=-1||input.Length!=size)throw new InvalidDataException("Source changed.");
@@ -75,6 +85,6 @@ public static class FilePatchEngine
             token.ThrowIfCancellationRequested();File.Move(temporary,destination,false);created=false;
             return new(size,Convert.ToHexStringLower(before),Convert.ToHexStringLower(after),ordered.Count);
         }
-        finally{if(created)File.Delete(temporary);}
+        finally{if(rented!=null)ArrayPool<byte>.Shared.Return(rented);if(created)File.Delete(temporary);}
     }
 }

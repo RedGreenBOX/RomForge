@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 namespace RomForge.Core;
@@ -28,9 +29,19 @@ public static class BootRepacker
         string stage=output+"."+Guid.NewGuid().ToString("N")+".partial";bool created=false;
         try
         {
-            using(var f=new FileStream(stage,FileMode.CreateNew,FileAccess.Write))
-            {created=true;BootImageReader.CopySection(input,selected,f,maxBytes,token);}
-            string hash=PipelinePaths.Hash(stage,token);token.ThrowIfCancellationRequested();
+            using var digest=SHA256.Create();
+            using(var f=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.SequentialScan))
+            {
+                created=true;
+                using(var sink=new CryptoStream(f,digest,CryptoStreamMode.Write,leaveOpen:true))
+                {
+                    BootImageReader.CopySection(input,selected,sink,maxBytes,token);
+                    sink.FlushFinalBlock();
+                }
+                if(f.Length!=selected.Size)throw new InvalidDataException("Boot extraction length mismatch.");
+                f.Flush(true);
+            }
+            string hash=Convert.ToHexStringLower(digest.Hash!);token.ThrowIfCancellationRequested();
             File.Move(stage,output,false);created=false;return new(output,section,selected.Size,hash);
         }
         finally{if(created)File.Delete(stage);}
@@ -167,20 +178,23 @@ public static class BootRepacker
     }
     private static string Hash(Stream input,CancellationToken token)
     {
-        input.Position=0;using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] b=new byte[1024*1024];int n;
-        while((n=input.Read(b))!=0){token.ThrowIfCancellationRequested();h.AppendData(b,0,n);}
-        return Convert.ToHexStringLower(h.GetHashAndReset());
+        input.Position=0;return PipelinePaths.HashStream(input,token);
     }
     private static void ZeroRange(Stream input,long offset,long size,CancellationToken token)
     {
         if(offset<0||size<0||offset>input.Length||size>input.Length-offset)throw new InvalidDataException("Truncated padding.");
-        input.Position=offset;byte[] b=new byte[65536];
-        while(size>0)
+        input.Position=offset;
+        int capacity=(int)Math.Clamp(size,1,65536);
+        byte[] b=ArrayPool<byte>.Shared.Rent(capacity);
+        try
         {
-            token.ThrowIfCancellationRequested();int n=(int)Math.Min(size,b.Length);input.ReadExactly(b.AsSpan(0,n));
-            if(b.AsSpan(0,n).IndexOfAnyExcept((byte)0)>=0)throw new NotSupportedException("Nonzero boot padding.");size-=n;
+            while(size>0)
+            {
+                token.ThrowIfCancellationRequested();int n=(int)Math.Min(size,capacity);input.ReadExactly(b.AsSpan(0,n));
+                if(b.AsSpan(0,n).IndexOfAnyExcept((byte)0)>=0)throw new NotSupportedException("Nonzero boot padding.");size-=n;
+            }
         }
+        finally{ArrayPool<byte>.Shared.Return(b);}
     }
     private static void Pad(Stream output,uint page)
     {

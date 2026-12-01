@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using RomForge.Core;
 internal static class BootExtChecks
 {
@@ -19,6 +20,18 @@ internal static class BootExtChecks
         Assert(bi.Version==4&&bi.Sections.Count==2&&bi.Sections[1].Offset==8192);
         using var outp=new MemoryStream();BootImageReader.CopySection(new MemoryStream(boot),bi.Sections[0],outp,3);
         Assert(outp.ToArray().SequenceEqual("abc"u8.ToArray()));
+        var temp=Directory.CreateTempSubdirectory("romforge-boot-extract-");
+        try
+        {
+            string source=Path.Combine(temp.FullName,"boot.img"),dest=Path.Combine(temp.FullName,"kernel");
+            File.WriteAllBytes(source,boot);
+            var extraction=BootRepacker.Extract(source,bi.Sections[0].Name,dest,3);
+            Assert(extraction.Bytes==3&&File.ReadAllBytes(dest).SequenceEqual("abc"u8.ToArray())&&
+                extraction.Sha256==Convert.ToHexStringLower(SHA256.HashData("abc"u8)));
+            Reject<InvalidDataException>(()=>BootRepacker.Extract(source,bi.Sections[0].Name,dest+".bad",2));
+            Assert(!File.Exists(dest+".bad")&&!temp.EnumerateFiles("*.partial").Any());
+        }
+        finally{temp.Delete(true);}
         Reject<InvalidDataException>(()=>BootImageReader.Read(new MemoryStream(boot[..8193])));
         U32(boot,40,2);Reject<NotSupportedException>(()=>BootImageReader.Read(new MemoryStream(boot)));
         byte[] vendor=new byte[20480];"VNDRBOOT"u8.CopyTo(vendor);U32(vendor,8,4);U32(vendor,12,4096);U32(vendor,24,8);U32(vendor,2096,2128);U32(vendor,2100,40);U32(vendor,2112,108);U32(vendor,2116,1);U32(vendor,2120,108);U32(vendor,2124,4);
@@ -65,6 +78,6 @@ internal static class BootExtChecks
         using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
         U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("24 boot, DTBO and EXT checks passed");
+        Console.WriteLine("27 boot, DTBO and EXT checks passed");
     }
 }
