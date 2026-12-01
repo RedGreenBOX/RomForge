@@ -11,7 +11,7 @@ public sealed class PipelineWindow : UserControl
 {
     private readonly StackPanel form=new(){Spacing=8};
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
-    private readonly TextBox report=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=180};
+    private readonly TextBox report=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.NoWrap,MinHeight=180,MaxHeight=320};
     private readonly Button cancel=new(){Content="Отмена",IsEnabled=false};
     private readonly Dictionary<string,(TextBox Path,TextBox Hash)> tools=new(StringComparer.Ordinal);
     private readonly List<PipelineJobDraft> jobs=new();
@@ -27,7 +27,7 @@ public sealed class PipelineWindow : UserControl
     private readonly ComboBox format=new(){ItemsSource=new[]{"erofs","ext4"},SelectedIndex=0,Header="Формат"};
     private readonly ComboBox compression=new(){ItemsSource=new[]{"none","lz4","lz4hc"},SelectedIndex=1,Header="Сжатие"};
     private CancellationTokenSource? running;private bool closed,picking;
-    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
+
     private readonly Window owner;
     internal bool IsBusy=>running!=null||picking;
     internal void RequestCancellation()=>running?.Cancel();
@@ -148,16 +148,13 @@ public sealed class PipelineWindow : UserControl
         catch(Exception e){if(!closed)status.Text=e.Message;}
         finally{picking=false;if(!closed)SetFormEnabled(true);}
     }
-    private void Show(object value)
-    {
-        string s=JsonSerializer.Serialize(value,Json);report.Text=s.Length<=512*1024?s:s[..(512*1024)]+"\n…";
-    }
-    private async Task Run<T>(Func<CancellationToken,Task<T>> action,Action<T> display)
+    private void Show(string value)=>report.Text=value;
+    private async Task Run<T>(Func<CancellationToken,Task<T>> action,Action<string> display)
     {
         if(closed||running!=null||picking)return;
         using var cts=new CancellationTokenSource();running=cts;SetFormEnabled(false);cancel.IsEnabled=true;
         status.Text="Выполняется…";
-        try{var value=await Task.Run(()=>action(cts.Token),cts.Token);if(!closed){display(value);status.Text="Готово. Не для прошивки.";}}
+        try{var value=await Task.Run(async()=>ReportOutput.PreviewOnly((await action(cts.Token))!,cts.Token),cts.Token);if(!closed){display(value);status.Text="Готово. Не для прошивки.";}}
         catch(OperationCanceledException){if(!closed)status.Text="Отменено";}
         catch(Exception e){if(!closed)status.Text=e.Message;}
         finally{running=null;if(!closed){SetFormEnabled(true);cancel.IsEnabled=false;}}

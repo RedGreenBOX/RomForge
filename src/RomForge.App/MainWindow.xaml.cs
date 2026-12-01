@@ -10,9 +10,9 @@ public sealed partial class MainWindow : Window
 {
     private CancellationTokenSource? running;
     private bool closed,picking;
-    private string? fullReport;
-    private static readonly JsonSerializerOptions ReportJson=new(JsonSerializerDefaults.Web){WriteIndented=true};
-    private sealed record PreparedReport(string Full,string Preview,string[] Summary);
+    private ReportOutput? fullReport;
+    private sealed record PreparedReport(ReportOutput Full,string[] Summary);
+    private void ClearReport(){fullReport?.Dispose();fullReport=null;}
     private int previousOperation=-1;
     private bool updatingOperations;
     private readonly Dictionary<string,TextBox> extraFields=new(StringComparer.Ordinal);
@@ -67,7 +67,7 @@ public sealed partial class MainWindow : Window
             running?.Cancel();wizard?.RequestCancellation();tools?.RequestCancellation();pipeline?.RequestCancellation();
             NavigationStatus.Text="Дождитесь завершения отмены или закройте диалог выбора файла, затем закройте приложение.";
         };
-        Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
+        Closed+=(_,_)=>{closed=true;ClearReport();running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
     internal void RunUiSmoke()
     {
@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window
         if(changed)
         {
             Source.Text="";Recipe.Text="";Destination.Text="";previousOperation=n;
-            fullReport=null;Report.Text="";SummaryList.Children.Clear();
+            ClearReport();Report.Text="";SummaryList.Children.Clear();
             TechnicalDetails.Visibility=Visibility.Collapsed;SaveReportButton.IsEnabled=false;
             ResultMessage.Text="Здесь появятся результаты обработки.";Status.Text="Готово к работе";
         }
@@ -395,14 +395,14 @@ public sealed partial class MainWindow : Window
     private async void SaveReport(object sender,RoutedEventArgs e)
     {
         if(closed||running!=null||picking||fullReport==null)return;
-        string content=fullReport;picking=true;RefreshButtons();
+        ReportOutput content=fullReport;picking=true;RefreshButtons();
         try
         {
             var picker=new FileSavePicker{SuggestedFileName="RomForge-report"};
             picker.FileTypeChoices.Add("JSON",new[]{".json"});
             WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
             var file=await picker.PickSaveFileAsync();
-            if(file!=null&&!closed){await Windows.Storage.FileIO.WriteTextAsync(file,content);if(!closed)Status.Text="Отчёт сохранён";}
+            if(file!=null&&!closed){if(string.IsNullOrEmpty(file.Path))throw new IOException("Для сохранения отчёта выберите локальный файл.");await content.SaveAsync(file.Path);if(!closed)Status.Text="Отчёт сохранён";}
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
@@ -423,7 +423,7 @@ public sealed partial class MainWindow : Window
         if(kind==42)fields["replacements"]=string.Join("\n",replacementRows.Select(r=>r.Name.Text.Trim()+"\t"+r.Image.Text.Trim()+"\t"+r.Hash.Text.Trim()));
         var request=new OperationRequest(kind,Source.Text.Trim(),Destination.Text.Trim(),Recipe.Text.Trim(),Budget.Text.Trim(),Slot.Text.Trim());
         using var cts=new CancellationTokenSource();running=cts;
-        fullReport=null;RefreshButtons();
+        ClearReport();RefreshButtons();
         Report.Text="";SummaryList.Children.Clear();TechnicalDetails.Visibility=Visibility.Collapsed;ResultMessage.Text="Обработка данных…";Status.Text="Выполняется…";
         try
         {
@@ -432,14 +432,18 @@ public sealed partial class MainWindow : Window
             {
                 object value=kind>=32?await AdvancedOperations.ExecuteAsync(kind,fields,cts.Token):await Operations.ExecuteAsync(request,cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
-                string json=JsonSerializer.Serialize(value,ReportJson);
-                cts.Token.ThrowIfCancellationRequested();
-                using var document=JsonDocument.Parse(json);
-                var root=document.RootElement;
-                string[] summary=root.ValueKind==JsonValueKind.Object?root.EnumerateObject().Take(32).Select(p=>p.Name+": "+Describe(p.Value)).ToArray():new[]{Describe(root)};
-                const int limit=128*1024;
-                string preview=json.Length<=limit?json:json[..limit]+"\n… (предпросмотр ограничен)";
-                return new PreparedReport(json,preview,summary);
+                var report=await ReportOutput.CreateAsync(value,cts.Token);
+                try
+                {
+                    if(report.Truncated)return new PreparedReport(report,new[]{
+                        $"Полный JSON: {report.Bytes:N0} байт",
+                        "Отчёт большой; показан ограниченный предпросмотр."});
+                    using var document=JsonDocument.Parse(report.Preview);
+                    var root=document.RootElement;
+                    string[] summary=root.ValueKind==JsonValueKind.Object?root.EnumerateObject().Take(32).Select(p=>p.Name+": "+Describe(p.Value)).ToArray():new[]{Describe(root)};
+                    return new PreparedReport(report,summary);
+                }
+                catch{report.Dispose();throw;}
             },cts.Token);
             if(!closed)
             {
@@ -448,9 +452,10 @@ public sealed partial class MainWindow : Window
                     SummaryList.Children.Add(new TextBlock{Text=summary,TextWrapping=TextWrapping.Wrap});
                 ResultMessage.Text="Обработка завершена. Полный отчёт доступен для сохранения.";
                 TechnicalDetails.Visibility=Visibility.Visible;
-                Report.Text=result.Preview;
+                Report.Text=result.Full.Preview;
                 Status.Text="Операция завершена. Образ не разрешён к прошивке.";
             }
+            else result.Full.Dispose();
         }
         catch(OperationCanceledException){if(!closed){Status.Text="Отменено";ResultMessage.Text="Операция отменена.";}}
         catch(Exception error){if(!closed){Status.Text="Ошибка";ResultMessage.Text=error.Message;Report.Text=error.Message;}}

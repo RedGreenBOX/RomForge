@@ -8,13 +8,16 @@ namespace RomForge.App;
 public sealed partial class ToolsWindow : UserControl
 {
     private sealed record FileRow(string Name,string Label,int Type);
+    private const int PageSize=500;
+    private IReadOnlyList<VirtualNode> directoryEntries=Array.Empty<VirtualNode>();
+    private int directoryPage;
     private sealed record PartitionRow(string Name,string Label,ulong Bytes);
     private CancellationTokenSource? running;
     private bool closed,picking;
     private string? listedImage,listedPath,layoutImage,layoutSlot;
     private SuperMetadata? metadata;
     private readonly Dictionary<string,ulong> sizes=new(StringComparer.Ordinal);
-    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
+
     private readonly Window owner;
     internal bool IsBusy=>running!=null||picking;
     internal void RequestCancellation()=>running?.Cancel();
@@ -33,9 +36,11 @@ public sealed partial class ToolsWindow : UserControl
     }
     private static ulong Number(string text)=>ulong.TryParse(text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out ulong n)
         ?n:throw new ArgumentException("Введите неотрицательное целое число.");
-    private static string Show(object result)
+    private static string Show(object result,CancellationToken token=default)=>ReportOutput.PreviewOnly(result,token);
+    private static string EditBody(object recipe,TextEditPreview preview,CancellationToken token)
     {
-        string s=JsonSerializer.Serialize(result,Json);return s.Length<=128*1024?s:s[..(128*1024)]+"\n…";
+        static string Limit(string text)=>text.Length<=48*1024?text:text[..(48*1024)]+"\n…";
+        return Limit(Show(recipe,token))+"\n\nДо:\n"+Limit(preview.Original)+"\n\nПосле:\n"+Limit(preview.Edited);
     }
     private async Task Run<T>(Func<CancellationToken,T> work,Action<T> display)
     {
@@ -77,10 +82,36 @@ public sealed partial class ToolsWindow : UserControl
         await Run(t=>ImageBrowser.List(image,path,t),result=>
         {
             listedImage=image;listedPath=result.Path;VirtualPath.Text=result.Path;
-            ImageEntries.ItemsSource=result.Children.Select(n=>new FileRow(n.Name,
-                $"{(n.Type==0x4000?"[DIR]":n.Type==0xa000?"[LINK]":"[FILE]")}  {n.Name}  ·  {n.Size:N0} B  ·  UID {n.Uid} / GID {n.Gid}",n.Type)).ToArray();
-            ImageReport.Text=$"Элементов: {result.Children.Count}";
+            directoryEntries=result.Children;directoryPage=0;ShowDirectoryPage();
+            ImageReport.Text=$"Элементов: {directoryEntries.Count}";
         });
+    }
+    private void ShowDirectoryPage()
+    {
+        int start=directoryPage*PageSize;
+        int count=Math.Min(PageSize,directoryEntries.Count-start);
+        var rows=new FileRow[count];
+        for(int i=0;i<count;i++)
+        {
+            var n=directoryEntries[start+i];
+            rows[i]=new(n.Name,$"{(n.Type==0x4000?"[DIR]":n.Type==0xa000?"[LINK]":"[FILE]")}  {n.Name}  ·  {n.Size:N0} B  ·  UID {n.Uid} / GID {n.Gid}",n.Type);
+        }
+        ImageEntries.SelectedItem=null;ImageEntries.ItemsSource=rows;
+        DirectoryPageLabel.Text=directoryEntries.Count==0?"0 элементов":$"{start+1}–{start+count} из {directoryEntries.Count:N0}";
+        PreviousDirectoryPage.IsEnabled=directoryPage>0;
+        NextDirectoryPage.IsEnabled=start+count<directoryEntries.Count;
+        if(rows.Length!=0)ImageEntries.ScrollIntoView(rows[0]);
+    }
+    private void MoveDirectoryPage(int delta)
+    {
+        if(closed||running!=null||picking)return;
+        try
+        {
+            _=CurrentDirectory();
+            int next=directoryPage+delta;
+            if(next>=0&&next*PageSize<directoryEntries.Count){directoryPage=next;ShowDirectoryPage();}
+        }
+        catch(Exception error){Error(error);}
     }
     private async void ListImage(object sender,RoutedEventArgs e)
     {try{await LoadDirectory(Required(ImagePath.Text),VirtualPath.Text);}catch(Exception error){Error(error);}}
@@ -110,7 +141,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var (image,path)=Node(row);
             if(row.Type==0x4000)await LoadDirectory(image,path);
-            else await Run(t=>Show(ImageBrowser.Inspect(image,path,t)),r=>ImageReport.Text=r);
+            else await Run(t=>Show(ImageBrowser.Inspect(image,path,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -119,7 +150,7 @@ public sealed partial class ToolsWindow : UserControl
         try
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите элемент."));
-            await Run(t=>Show(ImageBrowser.Inspect(image,path,t)),r=>ImageReport.Text=r);
+            await Run(t=>Show(ImageBrowser.Inspect(image,path,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -129,7 +160,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите файл."));
             string dest=Required(ExtractPath.Text);
-            await Run(t=>Show(ImageBrowser.Extract(image,path,dest,4L*1024*1024*1024,t)),r=>ImageReport.Text=r);
+            await Run(t=>Show(ImageBrowser.Extract(image,path,dest,4L*1024*1024*1024,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -152,22 +183,23 @@ public sealed partial class ToolsWindow : UserControl
             {
                 ulong gib=Number(r.MaxGiB);
                 if(gib is <1 or >1024)throw new ArgumentException("Лимит рабочей области: 1–1024 ГиБ.");
-                await Run(t=>WorkspaceTextEditor.Preview(r.Source,r.VirtualPath,r.Kind,
+                await Run(t=>
+                {
+                    var p=WorkspaceTextEditor.Preview(r.Source,r.VirtualPath,r.Kind,
                     r.Kind=="build.prop"?new[]{new PropertyChange(r.Key,r.Expected,r.Replacement)}:null,
                     r.Kind=="fstab"?new[]{new FstabChange(r.Key,r.Mount,r.Expected,r.Replacement)}:null,
-                    checked((long)gib*1024*1024*1024),t),p=>
+                    checked((long)gib*1024*1024*1024),t);
+                    return (Preview:p,Body:EditBody(p.Recipe,p.Text,t));
+                },result=>
                 {
-                    workspacePreview=p;previewRequest=r;preview=p.Text;
-                    ConfigReport.Text=Show(p.Recipe)+"\n\nДо:\n"+p.Text.Original+"\n\nПосле:\n"+p.Text.Edited;
-                    if(ConfigReport.Text.Length>512*1024)ConfigReport.Text=ConfigReport.Text[..(512*1024)]+"\n…";
+                    workspacePreview=result.Preview;previewRequest=r;preview=result.Preview.Text;
+                    ConfigReport.Text=result.Body;
                 });
                 return;
             }
-            await Run(t=>Preview(r,t),p=>
+            await Run(t=>{var p=Preview(r,t);return (Preview:p,Body:EditBody(p.Recipe,p,t));},result=>
             {
-                previewRequest=r;preview=p;
-                string body="Рецепт:\n"+Show(p.Recipe)+"\n\nДо:\n"+p.Original+"\n\nПосле:\n"+p.Edited;
-                ConfigReport.Text=body.Length<=512*1024?body:body[..(512*1024)]+"\n…";
+                previewRequest=r;preview=result.Preview;ConfigReport.Text=result.Body;
             });
         }
         catch(Exception error){Error(error);}
@@ -193,8 +225,8 @@ public sealed partial class ToolsWindow : UserControl
         {
             var p=CurrentPreview();string source=previewRequest!.Source,path=Required(ConfigOutput.Text);
             var w=workspacePreview;
-            if(w!=null)await Run(t=>Show(WorkspacePatchExecutor.Apply(source,path,w.Recipe,t)),r=>ConfigReport.Text=r);
-            else await Run(t=>Show(AndroidTextEditor.Apply(source,path,p.Recipe,t)),r=>ConfigReport.Text=r);
+            if(w!=null)await Run(t=>Show(WorkspacePatchExecutor.Apply(source,path,w.Recipe,t),t),r=>ConfigReport.Text=r);
+            else await Run(t=>Show(AndroidTextEditor.Apply(source,path,p.Recipe,t),t),r=>ConfigReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -274,7 +306,7 @@ public sealed partial class ToolsWindow : UserControl
         try
         {
             var m=CurrentMetadata();var requested=new Dictionary<string,ulong>(sizes,StringComparer.Ordinal);ulong reserve=Number(Reserve.Text);
-            await Run(t=>{t.ThrowIfCancellationRequested();return SuperLayoutPreview.Plan(m,requested,reserve);},r=>{LayoutReport.Text=Show(r);RefreshCapacity();});
+            await Run(t=>{t.ThrowIfCancellationRequested();return Show(SuperLayoutPreview.Plan(m,requested,reserve),t);},r=>{LayoutReport.Text=r;RefreshCapacity();});
         }
         catch(Exception error){Error(error);}
     }
@@ -284,7 +316,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var m=CurrentMetadata();var requested=new Dictionary<string,ulong>(sizes,StringComparer.Ordinal);
             ulong reserve=Number(Reserve.Text);string path=Required(LayoutOutput.Text);
-            await Run(t=>{t.ThrowIfCancellationRequested();var r=SuperLayoutPreview.Plan(m,requested,reserve);SuperLayoutPreview.SaveReport(path,r);return r;},r=>LayoutReport.Text=Show(r));
+            await Run(t=>{t.ThrowIfCancellationRequested();var r=SuperLayoutPreview.Plan(m,requested,reserve);SuperLayoutPreview.SaveReport(path,r);return Show(r,t);},r=>LayoutReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }

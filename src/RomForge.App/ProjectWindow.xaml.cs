@@ -162,7 +162,7 @@ public sealed partial class ProjectWindow : UserControl
         {
             try
             {
-                Review.Text=JsonSerializer.Serialize(ProjectPlanner.CreateRecipe(CurrentAnalysis(),Selected()),Json);
+                Review.Text=ReportOutput.PreviewOnly(ProjectPlanner.CreateRecipe(CurrentAnalysis(),Selected()));
                 ShowStep(3);Status.Text="Проверьте рецепт";
             }
             catch(Exception error){Status.Text=error.Message;}
@@ -190,9 +190,9 @@ public sealed partial class ProjectWindow : UserControl
             else
             {
                 var current=CurrentAnalysis();var selected=Selected();Status.Text="Подготовка рабочего комплекта…";
-                var result=await Task.Run(()=>ProjectPlanner.ExecuteAsync(current,selected,cts.Token),cts.Token);
+                var result=await Task.Run(async()=>ReportOutput.PreviewOnly((await ProjectPlanner.ExecuteAsync(current,selected,cts.Token))!,cts.Token),cts.Token);
                 if(closed)return;
-                Review.Text=JsonSerializer.Serialize(result,Json);executed=true;
+                Review.Text=result;executed=true;
                 Status.Text="Рабочий комплект подготовлен. Не для прошивки.";
             }
         }
