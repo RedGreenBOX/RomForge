@@ -33,13 +33,13 @@ internal static class Operations
         {
             case 0:return new{path=source,format=(await ImageProbe.IdentifyFileAsync(source,token)).ToString()};
             case 1:return await RomArchiveImporter.ImportAsync(source,Output(),Budget(),token);
-            case 2:using(var f=File.OpenRead(source))return FileSystemInspector.Read(f);
+            case 2:using(var f=FileSystemImage.OpenRead(source,token))return FileSystemInspector.Read(f);
             case 3:using(var f=File.OpenRead(source))return BootImageReader.Read(f);
             case 4:using(var f=File.OpenRead(source))return AvbInspector.Read(f);
             case 5:
                 if(!uint.TryParse(r.Slot,NumberStyles.None,CultureInfo.InvariantCulture,out uint slot))throw new ArgumentException("Некорректный слот.");
                 return await SuperImageOperations.InspectAsync(source,slot,Budget(),token);
-            case 6:using(var f=File.OpenRead(source))return ImageWorkspace.Export(f,Output(),Budget(),token);
+            case 6:using(var f=FileSystemImage.OpenRead(source,token))return ImageWorkspace.Export(f,Output(),Budget(),token);
             case 7:return WorkspacePatchExecutor.Apply(source,Output(),WorkspacePatchRecipe.ReadFile(Recipe()),token);
             case 8:return await PartitionRebuilder.BuildAsync(source,Output(),PartitionRebuildRecipe.ReadFile(Recipe()),token);
             case 9:return await PortPipelineExecutor.RunAsync(source,Output(),PortPipelineRecipe.ReadFile(Recipe()),token);
@@ -47,7 +47,7 @@ internal static class Operations
             case 11:return Ext4LayoutPlanner.PlanWorkspace(source,Budget(),token);
             case 12:return NativeExt4Writer.Build(source,Output(),NativeExt4Recipe.ReadFile(Recipe()),token);
             case 13:using(var f=File.OpenRead(source))return DtboReader.Read(f);
-            case 14:using(var f=File.OpenRead(source))return new VirtualImageReader(f).ReadBuildProperties(token);
+            case 14:using(var f=FileSystemImage.OpenRead(source,token))return new VirtualImageReader(f).ReadBuildProperties(token);
             case 15:return FirmwareCompatibility.Analyze(CompatibilityRecipe.ReadFile(source),token);
             case 16:return await OnyxAdaptationPlanner.PrepareAsync(OnyxAdaptationRecipe.ReadFile(source),Output(),token);
             case 17:return await FirmwarePipeline.RunAsync(Output(),Recipe(),FirmwarePipelineRecipe.ReadFile(source),token);

@@ -46,9 +46,12 @@ public static class AvbHashTree
             for(long offset=0;offset<source;offset+=block)
             {
                 token.ThrowIfCancellationRequested();
-                if(level==0)image.ReadExactly(buffer);
-                else tree.AsSpan(checked(previous+(int)offset),block).CopyTo(buffer);
-                Hash(hash,salt,buffer).CopyTo(tree,dest);dest+=digest;
+                hash.AppendData(salt);
+                if(level==0){image.ReadExactly(buffer);hash.AppendData(buffer);}
+                else hash.AppendData(tree.AsSpan(checked(previous+(int)offset),block));
+                if(!hash.TryGetHashAndReset(tree.AsSpan(dest,digest),out int written)||written!=digest)
+                    throw new CryptographicException("Unexpected AVB digest length.");
+                dest+=digest;
             }
             previous=start;end=start;source=sizes[level];
         }

@@ -52,6 +52,18 @@ internal static class VirtualImageChecks
         Check(reader.ReadSymbolicLink(2).SequenceEqual("abc"u8.ToArray()));
         var xattr=reader.ReadInlineXattrs(2);Check(xattr.Inline.Single().NamespaceIndex==6&&xattr.Inline.Single().ValueBase64=="dGVzdA=="&&!xattr.ExternalBlockPresent);
         W16(ext,origin+2,4);Reject<InvalidDataException>(()=>reader.ReadInlineXattrs(2));
-        Console.WriteLine("15 virtual filesystem checks passed");
+        var dir=Directory.CreateTempSubdirectory("romforge-sparse-browser-");
+        try
+        {
+            string source=Path.Combine(dir.FullName,"erofs.img"),outPath=Path.Combine(dir.FullName,"build.prop");
+            using(var packed=File.Create(source))SparseConverter.Encode(new MemoryStream(Erofs((byte)'b')),packed);
+            Check(ImageBrowser.List(source,"/").Children.Count==2);
+            Check(ImageBrowser.Inspect(source,"/build.prop").Text=="a=b");
+            var exported=ImageBrowser.Extract(source,"/build.prop",outPath,3);
+            Check(exported.Bytes==3&&File.ReadAllText(outPath)=="a=b");
+            Reject<InvalidDataException>(()=>FileSystemImage.OpenRead(source,maxSparseBytes:1024));
+        }
+        finally{dir.Delete(true);}
+        Console.WriteLine("19 virtual filesystem checks passed");
     }
 }

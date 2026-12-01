@@ -52,6 +52,15 @@ internal static class NativeWriterChecks
             string extImage=Path.Combine(temp.FullName,"ext.img");
             NativeExt4Writer.Build(ext,extImage,new(1,Digest(ext),budget,budget,0));
             Verify(extImage);
+            string sparseExt=Path.Combine(temp.FullName,"ext.sparse.img");
+            SparseConverter.EncodeFile(extImage,sparseExt);
+            using(var virtualExt=FileSystemImage.OpenRead(sparseExt))
+            {
+                var fs=new VirtualImageReader(virtualExt);
+                var node=fs.Find("/repeat")??throw new Exception("Sparse EXT4 file missing.");
+                using var copied=new MemoryStream();fs.CopyFile(node,copied,repeated.Length);
+                if(!copied.ToArray().SequenceEqual(repeated))throw new Exception("Sparse EXT4 mismatch.");
+            }
             string extChecksummed=Path.Combine(temp.FullName,"ext-checksummed.img");
             NativeExt4Writer.Build(ext,extChecksummed,new(1,Digest(ext),budget,budget,0,true,true,true));
             Verify(extChecksummed);

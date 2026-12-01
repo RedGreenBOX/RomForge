@@ -31,6 +31,37 @@ internal static class SparseVirtualChecks
             Header(0xcac4,0,4);w.Write(Crc(raw));
         }
         byte[] sparse=file.ToArray();
+        // Compare mathematical CRC expansion with ordinary full expansion over
+        // small/large, zero/nonzero fill runs following a nontrivial RAW prefix.
+        foreach(int blocks in new[]{1,2,63,64,65,257,4096})
+        {
+            foreach(uint pattern in new[]{0u,0x04030201u,0xffffffffu,0x12345678u})
+            {
+                byte[] sample=new byte[4*(blocks+4)];
+                new Random(73).NextBytes(sample.AsSpan(0,16));
+                for(int at=16;at<sample.Length;at+=4)BinaryPrimitives.WriteUInt32LittleEndian(sample.AsSpan(at),pattern);
+                using var packed=new MemoryStream();
+                SparseConverter.Encode(new MemoryStream(sample,false),packed,4);
+                packed.Position=0;
+                using var virtualSample=SparseImageStream.Open(packed,sample.Length,leaveOpen:true);
+                Check(virtualSample.Crc32==Crc(sample));
+            }
+        }
+        // Independent expected value from zlib crc32_combine64 for 8 GiB zeros.
+        using(var huge=new MemoryStream())
+        {
+            using(var w=new BinaryWriter(huge,System.Text.Encoding.UTF8,true))
+            {
+                w.Write(0xed26ff3au);w.Write((ushort)1);w.Write((ushort)0);
+                w.Write((ushort)28);w.Write((ushort)12);w.Write(4096u);w.Write(2097152u);w.Write(1u);w.Write(0x41d912ffu);
+                w.Write((ushort)0xcac3);w.Write((ushort)0);w.Write(2097152u);w.Write(12u);
+            }
+            huge.Position=0;
+            using var large=SparseImageStream.Open(huge,8L*1024*1024*1024,leaveOpen:true);
+            Check(large.Length==8589934592L&&large.Crc32==0x41d912ffu);
+            large.Seek(-7,SeekOrigin.End);var tail=new byte[7];large.ReadExactly(tail);
+            Check(tail.All(x=>x==0));
+        }
         using var source=new MemoryStream(sparse,false);
         using var view=SparseImageStream.Open(source,raw.Length,leaveOpen:true);
         Check(view.Length==raw.Length&&view.Crc32==Crc(raw)&&view.IndexedChunks==4);

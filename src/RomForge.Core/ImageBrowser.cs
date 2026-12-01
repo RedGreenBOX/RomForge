@@ -11,13 +11,13 @@ public static class ImageBrowser
 {
     public static ImageDirectoryView List(string image,string path,CancellationToken token=default)
     {
-        ImageWorkspace.Ordinary(image);using var f=File.OpenRead(image);
+        using var f=FileSystemImage.OpenRead(image,token);
         var fs=new VirtualImageReader(f);var node=fs.Find(path,token)??throw new FileNotFoundException(path);
         return new(path,fs.List(node,token).OrderByDescending(n=>n.Type==0x4000).ThenBy(n=>n.Name,StringComparer.Ordinal).ToArray());
     }
     public static ImageNodeView Inspect(string image,string path,CancellationToken token=default)
     {
-        ImageWorkspace.Ordinary(image);using var f=File.OpenRead(image);
+        using var f=FileSystemImage.OpenRead(image,token);
         var fs=new VirtualImageReader(f);var node=fs.Find(path,token)??throw new FileNotFoundException(path);
         IReadOnlyList<WorkspaceXattr>? attrs=null;string? attrError=null;
         try{attrs=fs.ReadXattrs(node);}catch(NotSupportedException e){attrError=e.Message;}
@@ -45,7 +45,7 @@ public static class ImageBrowser
     }
     public static ImageFileExport Extract(string image,string path,string output,long maxBytes,CancellationToken token=default)
     {
-        ImageWorkspace.Ordinary(image);using var f=File.OpenRead(image);
+        using var f=FileSystemImage.OpenRead(image,token);
         var fs=new VirtualImageReader(f);var node=fs.Find(path,token)??throw new FileNotFoundException(path);
         if(node.Type!=0x8000||maxBytes<0||node.Size>(ulong)maxBytes)throw new InvalidDataException("Regular file within output limit required.");
         output=Path.GetFullPath(output);if(Path.Exists(output))throw new IOException("Destination exists.");

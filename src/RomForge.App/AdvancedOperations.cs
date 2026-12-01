@@ -57,20 +57,20 @@ internal static class AdvancedOperations
         {
             case 32:return await SuperImageOperations.CompareAsync(PathValue("source"),PathValue("second"),SlotNumber(),Bytes(),token);
             case 33:return await SuperImageOperations.ExtractAsync(PathValue("source"),Output("output"),SlotNumber(),Lines("names"),Bytes(),token);
-            case 34:using(var f=System.IO.File.OpenRead(PathValue("source")))
+            case 34:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))
                 {var fs=new ErofsFlatReader(f);return fs.ListDirectory(Value("node")==""?fs.RootNid:Number("node"),token);}
-            case 35:using(var f=System.IO.File.OpenRead(PathValue("source")))return new Ext4Reader(f).ListDirectory(checked((uint)Number("node")),token);
+            case 35:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new Ext4Reader(f).ListDirectory(checked((uint)Number("node")),token);
             case 36:case 44:
                 using(var f=System.IO.File.OpenRead(PathValue("profile")))
                     return await PortPlanner.AnalyzeAsync(PortProfile.Read(f),PathValue("base"),PathValue("donor"),PathValue("stock"),token,id==44?PortAdapterPolicy.ReadFile(PathValue("adapter")):null);
             case 37:
-                using(var a=System.IO.File.OpenRead(PathValue("base")))
-                using(var d=System.IO.File.OpenRead(PathValue("donor")))
-                using(var s=System.IO.File.OpenRead(PathValue("stock")))
+                using(var a=FileSystemImage.OpenRead(PathValue("base"),token))
+                using(var d=FileSystemImage.OpenRead(PathValue("donor"),token))
+                using(var s=FileSystemImage.OpenRead(PathValue("stock"),token))
                     return ImageTreeComparer.Compare(new VirtualImageReader(a).Inventory(Bytes(),token),new VirtualImageReader(d).Inventory(Bytes(),token),new VirtualImageReader(s).Inventory(Bytes(),token));
-            case 38:using(var f=System.IO.File.OpenRead(PathValue("source")))return new Ext4Reader(f).ReadAllXattrs(checked((uint)Number("node")));
-            case 39:using(var f=System.IO.File.OpenRead(PathValue("source")))return new ErofsFlatReader(f).ReadXattrs(Number("node"));
-            case 40:using(var f=System.IO.File.OpenRead(PathValue("source")))return new ErofsFlatReader(f).ReadLegacyClusters(Number("node"),token);
+            case 38:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new Ext4Reader(f).ReadAllXattrs(checked((uint)Number("node")));
+            case 39:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new ErofsFlatReader(f).ReadXattrs(Number("node"));
+            case 40:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new ErofsFlatReader(f).ReadLegacyClusters(Number("node"),token);
             case 41:
                 var sizes=new Dictionary<string,ulong>(StringComparer.Ordinal);
                 foreach(var line in Lines("sizes"))

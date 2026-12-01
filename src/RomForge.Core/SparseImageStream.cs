@@ -84,14 +84,17 @@ public sealed class SparseImageStream : Stream
                         if(index.Count>=MaxIndexedChunks)throw new NotSupportedException("Sparse virtual index exceeds one million ranges; expand explicitly first.");
                         index.Add(new(written,end,start,pattern,type));
                     }
-                    if(type!=Raw)WritePattern(buffer.AsSpan(0,(int)Math.Min((ulong)BufferSize,bytes)),pattern,0);
-                    ulong left=bytes;
-                    while(left>0)
+                    if(type!=Raw)crc=SparseConverter.UpdateRepeatedWordCrc(crc,pattern,bytes);
+                    else
                     {
-                        token.ThrowIfCancellationRequested();
-                        int take=(int)Math.Min((ulong)BufferSize,left);
-                        if(type==Raw)source.ReadExactly(buffer.AsSpan(0,take));
-                        crc=SparseConverter.UpdateCrc(crc,buffer.AsSpan(0,take));left-=(uint)take;
+                        ulong left=bytes;
+                        while(left>0)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            int take=(int)Math.Min((ulong)BufferSize,left);
+                            source.ReadExactly(buffer.AsSpan(0,take));
+                            crc=SparseConverter.UpdateCrc(crc,buffer.AsSpan(0,take));left-=(uint)take;
+                        }
                     }
                     written=end;
                 }

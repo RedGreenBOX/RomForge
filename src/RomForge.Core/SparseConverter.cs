@@ -39,6 +39,57 @@ public static partial class SparseConverter
         return crc;
     }
 
+    // Each fixed four-byte word transforms the uncomplemented CRC state by
+    // an affine map. Precompute powers of the zero-word linear map and
+    // exponentiate the word-dependent constant; O(log words), no virtual bytes.
+    private static readonly uint[][] WordPowers=CreateWordPowers();
+    private static uint ApplyMatrix(uint[] matrix,uint state)
+    {
+        uint result=0;
+        while(state!=0)
+        {
+            int bit=System.Numerics.BitOperations.TrailingZeroCount(state);
+            result^=matrix[bit];state&=state-1;
+        }
+        return result;
+    }
+    private static uint[][] CreateWordPowers()
+    {
+        var powers=new uint[62][];
+        Span<byte> zero=stackalloc byte[4];zero.Clear();
+        powers[0]=new uint[32];
+        for(int i=0;i<32;i++)powers[0][i]=UpdateCrc(1u<<i,zero);
+        for(int i=1;i<powers.Length;i++)
+        {
+            var previous=powers[i-1];
+            var next=powers[i]=new uint[32];
+            for(int j=0;j<32;j++)next[j]=ApplyMatrix(previous,previous[j]);
+        }
+        return powers;
+    }
+    internal static uint UpdateRepeatedWordCrc(uint crc,uint word,ulong bytes)
+    {
+        if((bytes&3)!=0)throw new ArgumentException("Word-aligned CRC length required.");
+        if(bytes==0)return crc;
+        if(bytes<=256)
+        {
+            Span<byte> small=stackalloc byte[256];
+            for(int i=0;i<(int)bytes;i+=4)BinaryPrimitives.WriteUInt32LittleEndian(small[i..],word);
+            return UpdateCrc(crc,small[..(int)bytes]);
+        }
+        Span<byte> data=stackalloc byte[4];BinaryPrimitives.WriteUInt32LittleEndian(data,word);
+        uint constant=UpdateCrc(0,data);
+        ulong words=bytes/4;int level=0;
+        while(words!=0)
+        {
+            var matrix=WordPowers[level++];
+            if((words&1)!=0)crc=ApplyMatrix(matrix,crc)^constant;
+            words>>=1;
+            if(words!=0)constant=ApplyMatrix(matrix,constant)^constant;
+        }
+        return crc;
+    }
+
     // Output must be a new empty staging stream. Callers must discard it on any error.
     public static SparseResult Expand(Stream input, Stream output, long maxOutputBytes, CancellationToken token=default)
     {
