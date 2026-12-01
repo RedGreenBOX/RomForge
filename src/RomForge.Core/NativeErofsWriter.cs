@@ -30,7 +30,7 @@ public static class NativeErofsWriter
         internal bool Compact;
         internal int TailBytes;
     }
-    private sealed record CompressionRun(int Bytes,bool Compressed);
+    private readonly record struct CompressionRun(int Bytes,bool Compressed);
     private sealed record DirectoryItem(byte[] Name,InodePlan Inode);
     public static NativeErofsResult Build(string workspace,string output,NativeErofsRecipe recipe,CancellationToken token=default)
     {
@@ -131,6 +131,7 @@ public static class NativeErofsWriter
         // Superblock in block zero. Place each extended inode plus inline xattrs
         // in a 32-byte slot sequence, never spanning a metadata block.
         long indexBudget=0;
+        byte[] compressionBuffer=recipe.Compression=="lz4"?new byte[4*Block]:Array.Empty<byte>();
         if(recipe.Compression=="lz4")
         {
             foreach(var plan in plans.Where(p=>p.Entry.Node.Type==0x8000&&p.Size>=4*Block))
@@ -138,7 +139,7 @@ public static class NativeErofsWriter
                 token.ThrowIfCancellationRequested();
                 ulong count=Align(plan.Size,Block)/Block;
                 if(count>1_000_000)continue; // explicit flat fallback for very large files
-                var runs=PlanCompression(workspace,plan.Entry,token);
+                var runs=PlanCompression(workspace,plan.Entry,compressionBuffer,token);
                 ulong blocks=(ulong)runs.Count;
                 int extra=checked((int)(Align((ulong)(64+plan.Xattrs.Length),8)-(ulong)(64+plan.Xattrs.Length)+16+count*8));
                 // Save more physical bytes than the additional index data plus a metadata block.
@@ -200,10 +201,12 @@ public static class NativeErofsWriter
                 if(plans.Any(p=>p.Runs!=null))W32(sb,80,1); // zero-padded LZ4
                 Convert.FromHexString(manifestSha).AsSpan(0,16).CopyTo(sb.AsSpan(48));
                 "RomForge"u8.CopyTo(sb.AsSpan(64));f.Position=1024;f.Write(sb);
+                byte[] inode=new byte[64];
+                byte[] physical=new byte[Block];
                 foreach(var plan in plans)
                 {
                     token.ThrowIfCancellationRequested();
-                    var node=plan.Entry.Node;byte[] inode=new byte[64];
+                    var node=plan.Entry.Node;Array.Clear(inode);
                     W16(inode,0,plan.Runs!=null?(plan.Compact?(ushort)7:(ushort)3):(plan.TailBytes>0?(ushort)5:(ushort)1)); // extended, FULL compressed or FLAT_PLAIN
                     W16(inode,2,plan.Xattrs.Length==0?(ushort)0:checked((ushort)(1+(plan.Xattrs.Length-12)/4)));
                     W16(inode,4,node.Mode);W64(inode,8,plan.Size);W32(inode,16,plan.Runs!=null?(uint)plan.Runs.Count:plan.Start);
@@ -214,7 +217,7 @@ public static class NativeErofsWriter
                     if(plan.Runs!=null){if(plan.Compact)WriteCompactIndexes(f,plan);else WriteIndexes(f,plan);}
                     if(plan.Children!=null)
                     {
-                        f.Position=(long)plan.Start*Block;WriteDirectory(f,plan.Children,token);
+                        f.Position=(long)plan.Start*Block;WriteDirectory(f,plan.Children,physical,token);
                     }
                     else if(node.Type==0xa000)
                     {
@@ -227,7 +230,7 @@ public static class NativeErofsWriter
                     {
                         if(plan.Size>(ulong)plan.TailBytes)f.Position=(long)plan.Start*Block;
                         for(int i=0;i<plan.Aliases.Count;i++)
-                            if(i==0&&plan.Runs!=null)WriteCompressed(workspace,plan,f,token);
+                            if(i==0&&plan.Runs!=null)WriteCompressed(workspace,plan,f,compressionBuffer,physical,token);
                             else if(i==0&&plan.TailBytes>0)CopyFlatWithTail(workspace,plan,f,tailOffset,transferBuffer,token);
                             else CopyBlob(workspace,plan.Aliases[i],i==0?f:Stream.Null,transferBuffer,token);
                     }
@@ -263,13 +266,13 @@ public static class NativeErofsWriter
         }
         finally{if(created)File.Delete(stage);}
     }
-    private static List<CompressionRun> PlanCompression(string workspace,WorkspaceEntry entry,CancellationToken token)
+    private static List<CompressionRun> PlanCompression(string workspace,WorkspaceEntry entry,byte[] bytes,CancellationToken token)
     {
         string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
         using var input=File.OpenRead(path);
         if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var runs=new List<CompressionRun>();byte[] bytes=new byte[4*Block];
+        var runs=new List<CompressionRun>();
         long left=input.Length;
         while(left>0)
         {
@@ -344,14 +347,13 @@ public static class NativeErofsWriter
             }
         }
     }
-    private static void WriteCompressed(string workspace,InodePlan plan,Stream output,CancellationToken token)
+    private static void WriteCompressed(string workspace,InodePlan plan,Stream output,byte[] bytes,byte[] physical,CancellationToken token)
     {
         var entry=plan.Entry;
         string path=Path.Combine(workspace,"blobs",entry.Blob!);ImageWorkspace.Ordinary(path);
         using var input=File.OpenRead(path);
         if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] bytes=new byte[4*Block];byte[] physical=new byte[Block];
         foreach(var run in plan.Runs!)
         {
             token.ThrowIfCancellationRequested();input.ReadExactly(bytes.AsSpan(0,run.Bytes));hash.AppendData(bytes,0,run.Bytes);
@@ -440,7 +442,7 @@ public static class NativeErofsWriter
         if(input.ReadByte()!=-1||Convert.ToHexStringLower(hash.GetHashAndReset())!=SuperBuildRecipe.Digest(entry.Sha256))
             throw new InvalidDataException("Blob hash mismatch.");
     }
-    private static void WriteDirectory(Stream output,IReadOnlyList<DirectoryItem> items,CancellationToken token)
+    private static void WriteDirectory(Stream output,IReadOnlyList<DirectoryItem> items,byte[] block,CancellationToken token)
     {
         int start=0;
         while(start<items.Count)
@@ -449,7 +451,7 @@ public static class NativeErofsWriter
             int end=start,used=0;
             while(end<items.Count&&used+12+items[end].Name.Length<=Block)
             {used+=12+items[end].Name.Length;end++;}
-            byte[] block=new byte[Block];int names=(end-start)*12;
+            Array.Clear(block);int names=(end-start)*12;
             for(int i=start;i<end;i++)
             {
                 var item=items[i];int p=(i-start)*12;

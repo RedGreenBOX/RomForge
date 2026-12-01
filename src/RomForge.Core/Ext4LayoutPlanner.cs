@@ -10,14 +10,16 @@ public sealed record Ext4LayoutPlan(ulong ImageBytes,uint BlockSize,uint BlocksP
 public static class Ext4LayoutPlanner
 {
     public static Ext4LayoutPlan PlanWorkspace(string workspace,long maxImageBytes,CancellationToken token=default,bool wideDescriptors=false)
+        =>PlanManifest(ImageWorkspace.ReadManifest(workspace),maxImageBytes,token,wideDescriptors);
+    internal static Ext4LayoutPlan PlanManifest(WorkspaceManifest m,long maxImageBytes,CancellationToken token=default,bool wideDescriptors=false)
     {
+        token.ThrowIfCancellationRequested();
         const uint block=4096,perGroup=32768,inodeBytes=256;
         if(maxImageBytes<=0||maxImageBytes%block!=0||(ulong)maxImageBytes/block>uint.MaxValue)
             throw new ArgumentException("Block-aligned 32-bit EXT image budget required.");
         ulong blocks=(ulong)maxImageBytes/block;
         uint groups=checked((uint)Ceil(blocks,perGroup));
         if(groups is <1 or >32768)throw new NotSupportedException("Group count outside planning limit.");
-        var m=ImageWorkspace.ReadManifest(workspace);
         if(!m.TraversalComplete)throw new InvalidDataException("Complete workspace required.");
         var entries=m.Entries.ToDictionary(e=>e.Path,StringComparer.Ordinal);
         if(!entries.TryGetValue("/",out var root)||root.Node.Type!=0x4000)throw new InvalidDataException("Missing root directory.");

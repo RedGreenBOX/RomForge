@@ -35,15 +35,14 @@ public static class Lz4BlockEncoder
         }
         token.ThrowIfCancellationRequested();
         Emit(output,input[anchor..],0,0);
-        byte[] encoded=output.ToArray();
         // A literal-only block is always a valid fallback for incompressible data.
         int literalSize=1+input.Length+(input.Length>=15?(input.Length-15)/255+1:0);
-        if(encoded.Length>literalSize)
+        if(output.Length>literalSize)
         {
             output.SetLength(0);output.Position=0;
-            Emit(output,input,0,0);encoded=output.ToArray();
+            Emit(output,input,0,0);
         }
-        return encoded;
+        return output.ToArray();
         }
         finally{ArrayPool<int>.Shared.Return(positions);}
     }

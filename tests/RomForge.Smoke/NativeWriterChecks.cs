@@ -24,6 +24,8 @@ internal static class NativeWriterChecks
                     rows.Add(new("/"+name,new(name,id,0x81a4,1000,2000,(ulong)data.Length),blob,Hash(data),null,[],"exported","read"));
                 }
                 Add("repeat",repeated,2);Add("small",shortFile,3);Add("empty",[],4);
+                // Force multiple directory blocks, with identical filenames on both formats.
+                for(int i=0;i<300;i++)Add("entry_"+i.ToString("D4"),[],(ulong)i+5);
                 File.WriteAllText(Path.Combine(path,"workspace.json"),JsonSerializer.Serialize(
                     new WorkspaceManifest(1,format,true,repeated.Length+shortFile.Length,rows,false),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
@@ -33,6 +35,8 @@ internal static class NativeWriterChecks
             {
                 using var stream=File.OpenRead(path);
                 var reader=new VirtualImageReader(stream);
+                if(reader.List(reader.Root).Count!=303||reader.Find("/entry_0299")==null)
+                    throw new Exception("Multi-block directory mismatch.");
                 foreach(var (name,expected) in new (string,byte[])[]{("repeat",repeated),("small",shortFile),("empty",[])})
                 {
                     var node=reader.Find("/"+name)??throw new Exception("Missing "+name);
@@ -48,13 +52,20 @@ internal static class NativeWriterChecks
             string extImage=Path.Combine(temp.FullName,"ext.img");
             NativeExt4Writer.Build(ext,extImage,new(1,Digest(ext),budget,budget,0));
             Verify(extImage);
+            string extChecksummed=Path.Combine(temp.FullName,"ext-checksummed.img");
+            NativeExt4Writer.Build(ext,extChecksummed,new(1,Digest(ext),budget,budget,0,true,true,true));
+            Verify(extChecksummed);
+            string extAgain=Path.Combine(temp.FullName,"ext-again.img");
+            NativeExt4Writer.Build(ext,extAgain,new(1,Digest(ext),budget,budget,0,true,true,true));
+            if(!SHA256.HashData(File.ReadAllBytes(extChecksummed)).SequenceEqual(SHA256.HashData(File.ReadAllBytes(extAgain))))
+                throw new Exception("EXT4 deterministic output mismatch.");
             string flat=Path.Combine(temp.FullName,"flat.img");
             NativeErofsWriter.Build(erofs,flat,new(1,Digest(erofs),budget,budget,0));
             Verify(flat);
             string compressed=Path.Combine(temp.FullName,"compressed.img");
             NativeErofsWriter.Build(erofs,compressed,new(1,Digest(erofs),budget,budget,0,"lz4",true,true));
             Verify(compressed);
-            Console.WriteLine("3 synthetic native image roundtrips passed");
+            Console.WriteLine("4 synthetic native image roundtrips passed; multi-block directories and deterministic checksummed EXT4 verified");
         }
         finally{temp.Delete(true);}
     }

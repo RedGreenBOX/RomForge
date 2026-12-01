@@ -52,7 +52,7 @@ public static class NativeExt4Writer
         var manifest=ImageWorkspace.ReadManifest(workspace);
         if(manifest.Format!="EXT"||!manifest.TraversalComplete||manifest.ContentBytes>recipe.MaxContentBytes)
             throw new NotSupportedException("Complete bounded EXT workspace required.");
-        var layout=Ext4LayoutPlanner.PlanWorkspace(workspace,recipe.ImageBytes,token,recipe.WideDescriptors);
+        var layout=Ext4LayoutPlanner.PlanManifest(manifest,recipe.ImageBytes,token,recipe.WideDescriptors);
         if(!layout.LowerBoundFits&&!recipe.SparseFiles)throw new InvalidDataException("Insufficient data capacity.");
         if(layout.Groups.Count>4096)throw new NotSupportedException("Native group count limit exceeded.");
         var groups=layout.Groups.Select(p=>new Group{Plan=p}).ToArray();
@@ -127,9 +127,9 @@ public static class NativeExt4Writer
         {
             token.ThrowIfCancellationRequested();
             ulong actual=Math.Min((ulong)layout.BlocksPerGroup,totalBlocks-g.Plan.FirstBlock);
-            for(ulong i=0;i<g.Plan.DataStart-g.Plan.FirstBlock;i++)Bit(g.Blocks,(uint)i);
-            for(ulong i=actual;i<32768;i++)Bit(g.Blocks,(uint)i);
-            for(uint i=ipg;i<32768;i++)Bit(g.Inodes,i);
+            SetBits(g.Blocks,0,checked((uint)(g.Plan.DataStart-g.Plan.FirstBlock)));
+            SetBits(g.Blocks,(uint)actual,32768-(uint)actual);
+            SetBits(g.Inodes,ipg,32768-ipg);
         }
         for(uint i=0;i<10;i++){Bit(groups[0].Inodes,i);groups[0].UsedInodes++;}
         int groupIndex=0;
@@ -143,7 +143,7 @@ public static class NativeExt4Writer
                 if(groupIndex==groups.Length)throw new InvalidDataException("Image capacity exhausted.");
                 var g=groups[groupIndex];uint take=(uint)Math.Min(Math.Min(count,g.Plan.DataCapacity-g.UsedData),32768ul);
                 uint start=checked((uint)(g.Plan.DataStart+g.UsedData));
-                for(uint i=0;i<take;i++)Bit(g.Blocks,checked((uint)(start-g.Plan.FirstBlock)+i));
+                SetBits(g.Blocks,checked((uint)(start-g.Plan.FirstBlock)),take);
                 g.UsedData+=take;count-=take;result.Add(new(start,take,logical));logical=checked(logical+take);
                 if(result.Count>65536)throw new NotSupportedException("Extent allocation limit exceeded.");
             }
@@ -212,11 +212,13 @@ public static class NativeExt4Writer
                     }
                 }
                 uint stamp=(uint)recipe.TimestampSeconds;
+                uint freeInodes=checked((uint)groups.Sum(x=>(long)ipg-x.UsedInodes));
+                byte[] sb=new byte[1024];
                 foreach(var g in groups)
                 {
-                    token.ThrowIfCancellationRequested();byte[] sb=new byte[1024];
+                    token.ThrowIfCancellationRequested();Array.Clear(sb);
                     W32(sb,0,checked((uint)((ulong)groups.Length*ipg)));W32(sb,4,(uint)totalBlocks);
-                    W32(sb,12,(uint)free);W32(sb,16,checked((uint)groups.Sum(x=>(long)ipg-x.UsedInodes)));
+                    W32(sb,12,(uint)free);W32(sb,16,freeInodes);
                     W32(sb,24,2);W32(sb,28,2);W32(sb,32,32768);W32(sb,36,32768);W32(sb,40,ipg);
                     W32(sb,48,stamp);W16(sb,54,ushort.MaxValue);W16(sb,56,0xef53);W16(sb,58,1);W16(sb,60,1);
                     W32(sb,64,stamp);W32(sb,76,1);W32(sb,84,11);W16(sb,88,InodeBytes);
@@ -231,10 +233,12 @@ public static class NativeExt4Writer
                     f.Position=(long)g.Plan.BlockBitmap*Block;f.Write(g.Blocks);
                     f.Position=(long)g.Plan.InodeBitmap*Block;f.Write(g.Inodes);
                 }
+                byte[] inode=new byte[InodeBytes];
+                byte[] directoryBlock=new byte[Block];
                 foreach(var p in nodes)
                 {
                     token.ThrowIfCancellationRequested();
-                    var n=p.Entry.Node;byte[] inode=new byte[InodeBytes];
+                    var n=p.Entry.Node;Array.Clear(inode);
                     W16(inode,0,n.Mode);W16(inode,2,(ushort)n.Uid);W32(inode,4,(uint)p.Size);
                     W32(inode,8,stamp);W32(inode,12,stamp);W32(inode,16,stamp);W16(inode,24,(ushort)n.Gid);W16(inode,26,(ushort)p.Links);
                     ulong sectors=(p.Runs.Aggregate(0ul,(sum,r)=>sum+r.Count)+(ulong)p.ExtentBlocks.Count+(p.AttrBlock==0?0ul:1ul))*8;
@@ -271,8 +275,7 @@ public static class NativeExt4Writer
                     }
                     if(p.Children!=null)
                     {
-                        using var data=new MemoryStream();WriteDirectory(data,p.Children,directoryCapacity,recipe.MetadataChecksums,inodeSeed,token);data.Position=0;
-                        WriteData(f,data,p.Runs,p.Size,null,transferBuffer,token);
+                        WriteDirectory(f,p.Children,p.Runs,p.Size,directoryCapacity,recipe.MetadataChecksums,inodeSeed,directoryBlock,token);
                     }
                     else if(p.Link!=null&&!p.FastLink)
                     {f.Position=(long)p.Runs[0].Start*Block;f.Write(p.Link);}
@@ -402,12 +405,14 @@ public static class NativeExt4Writer
         foreach(var e in items){int n=DirSize(e);if(used+n>capacity){blocks++;used=0;}used+=n;}
         return blocks;
     }
-    private static void WriteDirectory(Stream data,List<DirItem> items,int capacity,bool checksums,uint inodeSeed,CancellationToken token)
+    private static void WriteDirectory(Stream data,List<DirItem> items,List<Run> runs,ulong size,int capacity,bool checksums,uint inodeSeed,byte[] block,CancellationToken token)
     {
-        int i=0;
+        int i=0,runIndex=0;
+        uint usedInRun=0;
+        ulong written=0;
         while(i<items.Count)
         {
-            token.ThrowIfCancellationRequested();byte[] block=new byte[Block];int pos=0,last=0;
+            token.ThrowIfCancellationRequested();Array.Clear(block);int pos=0,last=0;
             while(i<items.Count&&pos+DirSize(items[i])<=capacity)
             {
                 var e=items[i++];int len=DirSize(e);last=pos;
@@ -417,8 +422,14 @@ public static class NativeExt4Writer
             }
             W16(block,last+4,(ushort)(capacity-last));
             if(checksums)Ext4Checksums.SetDirectory(inodeSeed,block);
-            data.Write(block);
+            if(runIndex>=runs.Count||written>=size)throw new InvalidDataException("Directory allocation exhausted.");
+            var run=runs[runIndex];
+            if((ulong)run.Logical+usedInRun!=written/Block)throw new InvalidDataException("Directory extent gap.");
+            data.Position=checked(((long)run.Start+usedInRun)*Block);
+            data.Write(block);written+=Block;
+            if(++usedInRun==run.Count){runIndex++;usedInRun=0;}
         }
+        if(written!=size||runIndex!=runs.Count||usedInRun!=0)throw new InvalidDataException("Directory allocation mismatch.");
     }
     private static byte[] EncodeAttrs(IReadOnlyList<WorkspaceXattr> attrs)
     {
@@ -445,7 +456,7 @@ public static class NativeExt4Writer
         }
         W32(result,12,zeroHash?0:blockHash);return result;
     }
-    private sealed record LogicalRegion(uint Logical,uint Count);
+    private readonly record struct LogicalRegion(uint Logical,uint Count);
     // Infer holes from content, not original allocation evidence. Read and hash
     // the whole blob before planning; bounded region count and fixed memory.
     private static IReadOnlyList<LogicalRegion> NonzeroRegions(string workspace,WorkspaceEntry entry,byte[] buffer,CancellationToken token)
@@ -513,6 +524,15 @@ public static class NativeExt4Writer
             throw new InvalidDataException("Data allocation or digest mismatch.");
     }
     private static ulong Ceil(ulong n,ulong d)=>n/d+(n%d==0?0ul:1ul);
+    private static void SetBits(byte[] bitmap,uint start,uint count)
+    {
+        uint end=checked(start+count);
+        if(end>(uint)bitmap.Length*8)throw new InvalidDataException("Bitmap range exceeded.");
+        while(start<end&&start%8!=0)Bit(bitmap,start++);
+        int whole=(int)((end-start)/8);
+        if(whole!=0){bitmap.AsSpan((int)(start/8),whole).Fill(0xff);start+=(uint)whole*8;}
+        while(start<end)Bit(bitmap,start++);
+    }
     private static void Bit(byte[] bitmap,uint bit)=>bitmap[bit/8]|=(byte)(1<<(int)(bit%8));
     private static void W16(byte[] b,int p,ushort n)=>BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(p),n);
     private static void W32(byte[] b,int p,uint n)=>BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(p),n);
