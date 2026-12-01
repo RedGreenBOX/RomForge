@@ -7,6 +7,7 @@ public sealed record ToolRegistry(int SchemaVersion,IReadOnlyList<RegisteredTool
     public static ToolRegistry ReadFile(string path)=>Validate(RecipeJson.Read<ToolRegistry>(path));
     public static ToolRegistry Validate(ToolRegistry registry)
     {
+        ArgumentNullException.ThrowIfNull(registry);
         if(registry.SchemaVersion!=1||registry.Tools==null||registry.Tools.Count>3)
             throw new InvalidDataException("Invalid tool registry.");
         var ids=new HashSet<string>(StringComparer.Ordinal);var rows=new List<RegisteredTool>();

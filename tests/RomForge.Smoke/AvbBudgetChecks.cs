@@ -32,6 +32,8 @@ internal static class AvbBudgetChecks
         W64(unsigned,256,2);W64(unsigned,264,120);W64(unsigned,272,4096);W32(unsigned,312,4);
         "boot"u8.CopyTo(unsigned.AsSpan(388));
         var avb=AvbInspector.Read(new MemoryStream(unsigned));
+        Reject<OperationCanceledException>(()=>AvbInspector.Read(new MemoryStream(unsigned),new CancellationToken(true)));
+        unsigned[388]=0xff;Reject<InvalidDataException>(()=>AvbInspector.Read(new MemoryStream(unsigned)));unsigned[388]=(byte)'b';
         Check(avb.DigestStatus=="unsigned"&&avb.RollbackIndex==7&&avb.RollbackLocation==2&&avb.SignatureStatus=="not-verified");
         Check(avb.Descriptors.Single().Partition=="boot"&&avb.Descriptors.Single().ImageBytes==4096);
         byte[] footer=new byte[4096];unsigned.CopyTo(footer,1024);int f=4032;"AVBf"u8.CopyTo(footer.AsSpan(f));
@@ -60,6 +62,16 @@ internal static class AvbBudgetChecks
         var metadataOverlap=meta with{Devices=[meta.Devices[0] with{FirstLogicalSector=8}]};
         Reject<InvalidDataException>(()=>SuperBudgetPlanner.Analyze(metadataOverlap,new Dictionary<string,ulong>(),0));
         Reject<NotSupportedException>(()=>SuperExtentAllocator.Allocate(metadataOverlap,new Dictionary<string,ulong>(),0));
-        Console.WriteLine("33 AVB, CRC32C and super budget checks passed");
+                var mutationRandom=new Random(1904);int rejected=0;
+        for(int i=0;i<512;i++)
+        {
+            byte[] mutation=(byte[])unsigned.Clone();
+            int at=mutationRandom.Next(mutation.Length);mutation[at]^=(byte)(1<<mutationRandom.Next(8));
+            try{AvbInspector.Read(new MemoryStream(mutation));}
+            catch(Exception e)when(e is InvalidDataException or NotSupportedException or EndOfStreamException){rejected++;}
+            catch(Exception e){throw new Exception($"AVB mutation {i}, offset {at}",e);}
+        }
+        Check(rejected>0);
+        Console.WriteLine("AVB, CRC32C, super budget checks and 512 AVB mutations passed");
     }
 }

@@ -40,7 +40,7 @@ public static class RomArchiveImporter
             int n=await input.ReadAtLeastAsync(prefix.AsMemory(),prefix.Length,false,token);
             ImageKind kind=ImageProbe.Identify(prefix.AsSpan(0,n));
             input.Position=0;
-            async Task Add(string original,Stream stream,long size)
+            async Task Add(string original,Stream stream,long size,uint? expectedCrc=null)
             {
                 token.ThrowIfCancellationRequested();
                 string name=SafeImageName(original);
@@ -48,7 +48,7 @@ public static class RomArchiveImporter
                 if(size<=0||size>maxOutputBytes-total)throw new InvalidDataException("Import size limit exceeded or empty image.");
                 string path=Path.Combine(staging,name);
                 using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                long remaining=size;
+                long remaining=size;uint crc=uint.MaxValue;
                 ImageKind imageKind=ImageKind.Unknown;
                 bool identified=false;
                 await using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.Asynchronous))
@@ -63,11 +63,13 @@ public static class RomArchiveImporter
                             identified=true;
                         }
                         hash.AppendData(buffer,0,take);
+                        if(expectedCrc.HasValue)crc=SparseConverter.UpdateCrc(crc,buffer.AsSpan(0,take));
                         await output.WriteAsync(buffer.AsMemory(0,take),token);remaining-=take;
                     }
                     if(await stream.ReadAsync(buffer.AsMemory(0,1),token)!=0)throw new InvalidDataException("Entry exceeds declared size.");
                     await output.FlushAsync(token);
                 }
+                if(expectedCrc.HasValue&&expectedCrc.Value!=~crc)throw new InvalidDataException("ZIP entry CRC32 mismatch.");
                 if(name.Equals("payload.bin",StringComparison.OrdinalIgnoreCase)&&imageKind!=ImageKind.Payload)
                     throw new InvalidDataException("Invalid payload.bin signature.");
                 total+=size;
@@ -82,9 +84,9 @@ public static class RomArchiveImporter
                     token.ThrowIfCancellationRequested();
                     if(!IsCandidate(e.FullName))continue;
                     int mode=(e.ExternalAttributes>>16)&0xf000;
-                    if((mode!=0&&mode!=0x8000)||(e.ExternalAttributes&0x10)!=0)
+                    if((mode!=0&&mode!=0x8000)||(e.ExternalAttributes&0x410)!=0)
                         throw new InvalidDataException("Non-regular image entry.");
-                    await using var entry=e.Open();await Add(e.FullName,entry,e.Length);
+                    await using var entry=e.Open();await Add(e.FullName,entry,e.Length,e.Crc32);
                 }
             }
             else if(kind==ImageKind.Gzip||Path.GetExtension(source).Equals(".tar",StringComparison.OrdinalIgnoreCase))
@@ -105,6 +107,12 @@ public static class RomArchiveImporter
                         throw new InvalidDataException("Non-regular TAR image entry.");
                     await Add(entry.Name,entry.DataStream,entry.Length);
                 }
+                // Validate trailing decompressed bytes and finish the gzip stream.
+                // TAR padding is zero; hidden concatenated archives are not imported.
+                int tail;
+                while((tail=await bounded.ReadAsync(buffer.AsMemory(0,bufferSize),token))!=0)
+                    if(buffer.AsSpan(0,tail).IndexOfAnyExcept((byte)0)>=0)
+                        throw new InvalidDataException("Unexpected nonzero TAR trailing data.");
             }
             else if(kind==ImageKind.Payload)
                 await Add("payload.bin",input,input.Length);
@@ -128,6 +136,7 @@ public static class RomArchiveImporter
     }
     private static string SafeImageName(string path)
     {
+        if(path.Length>4096)throw new InvalidDataException("Archive path length limit exceeded.");
         while(path.StartsWith("./",StringComparison.Ordinal))path=path[2..];
         var parts=path.Split('/');
         if(parts.Any(p=>p.Length==0||p=="."||p==".."||p.Contains('\\')||p.Contains(':')||p.Any(char.IsControl)))

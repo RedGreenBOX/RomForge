@@ -42,6 +42,21 @@ internal static class RomArchiveChecks
             await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("invalid.zip"),P("invalid"),1024));
             Zip(P("reserved.zip"),("images/CON.img",img));
             await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("reserved.zip"),P("reserved"),1024));
+            Zip(P("crc.zip"),("boot.img",img));
+            byte[] badCrc=File.ReadAllBytes(P("crc.zip"));
+            int central=-1;
+            for(int i=0;i<=badCrc.Length-46;i++)
+                if(BinaryPrimitives.ReadUInt32LittleEndian(badCrc.AsSpan(i))==0x02014b50u){central=i;break;}
+            Assert(central>=0);badCrc[central+16]^=1;File.WriteAllBytes(P("crc.zip"),badCrc);
+            await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("crc.zip"),P("crc"),1024));
+            Zip(P("long.zip"),(new string('a',4096)+"/boot.img",img));
+            await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("long.zip"),P("long"),1024));
+            using(var zip=new ZipArchive(File.Create(P("link.zip")),ZipArchiveMode.Create))
+            {
+                var link=zip.CreateEntry("boot.img");link.ExternalAttributes=unchecked((int)0xa1ff0000u);
+                using var data=link.Open();data.Write(img);
+            }
+            await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("link.zip"),P("link"),1024));
             Zip(P("empty.zip"),("README.txt",img));
             await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("empty.zip"),P("empty"),1024));
             await Reject<OperationCanceledException>(()=>RomArchiveImporter.ImportAsync(P("ok.zip"),P("cancelled"),1024,new CancellationToken(true)));
@@ -56,11 +71,18 @@ internal static class RomArchiveChecks
             Assert(stock.Files.Count==1&&File.ReadAllBytes(P("stock/boot.img")).SequenceEqual(img));
             var largeLimit=await RomArchiveImporter.ImportAsync(P("stock.tgz"),P("large-limit"),long.MaxValue);
             Assert(largeLimit.Files.Count==1);
+            using(var tarFile=File.Create(P("trailing.tar")))
+            {
+                using(var writer=new TarWriter(tarFile,leaveOpen:true))
+                    writer.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile,"boot.img"){DataStream=new MemoryStream(img)});
+                tarFile.WriteByte(0x41);
+            }
+            await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("trailing.tar"),P("trailing"),1024*1024));
             File.WriteAllBytes(P("raw.img"),img);
             Assert((await RomArchiveImporter.ImportAsync(P("raw.img"),P("raw"),1024)).Files.Count==1);
             Assert(!root.EnumerateDirectories(".romforge-import-*").Any());
         }
         finally{root.Delete(true);}
-        Console.WriteLine("17 ROM archive checks passed");
+        Console.WriteLine("21 ROM archive checks passed");
     }
 }

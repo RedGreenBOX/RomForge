@@ -96,7 +96,7 @@ public static class AvbVerifier
         ImageWorkspace.Ordinary(vbmeta);ImageWorkspace.Ordinary(rawImage);
         using var metadata=File.OpenRead(vbmeta);using var image=File.OpenRead(rawImage);
         if(image.Length>maxBytes)throw new InvalidDataException("Partition exceeds verification budget.");
-        var inventory=AvbInspector.Read(metadata);
+        var inventory=AvbInspector.Read(metadata,token);
         if(inventory.Algorithm is <1 or >6||inventory.DigestStatus!="embedded-digest-matches")
             throw new InvalidDataException("Signed AVB metadata with matching digest required.");
         if(inventory.Flags!=0)throw new NotSupportedException("Nonzero VBMeta flags not supported in this verifier.");
@@ -120,7 +120,7 @@ public static class AvbVerifier
             !rsa.VerifyHash(digest,Field(auth,U64(header,48),U64(header,56)),alg,RSASignaturePadding.Pkcs1))
             throw new CryptographicException("AVB RSA signature verification failed.");
         var descriptors=Field(aux,U64(header,96),U64(header,104));
-        byte[]? selected=null;
+        int selectedOffset=-1,selectedLength=0;
         for(int pos=0;pos<descriptors.Length;)
         {
             token.ThrowIfCancellationRequested();
@@ -134,21 +134,22 @@ public static class AvbVerifier
             uint nameBytes=U32(entry,nameOffset),saltBytes=U32(entry,nameOffset+4),digestBytes=U32(entry,nameOffset+8);
             if(nameBytes==0||nameBytes>128||saltBytes>256||(ulong)nameBytes+saltBytes+digestBytes>(ulong)(length-fixedSize))
                 throw new InvalidDataException("Invalid partition descriptor fields.");
-            string name=new UTF8Encoding(false,true).GetString(entry.Slice(fixedSize,(int)nameBytes));
+            string name=AvbInspector.PartitionName(entry.Slice(fixedSize,(int)nameBytes));
             if(name!=partition)continue;
-            if(selected!=null)throw new InvalidDataException("Ambiguous matching descriptor.");
-            selected=entry.ToArray();
+            if(selectedOffset>=0)throw new InvalidDataException("Ambiguous matching descriptor.");
+            selectedOffset=pos-length;selectedLength=length;
         }
-        if(selected==null)throw new FileNotFoundException("Partition descriptor not found.");
+        if(selectedOffset<0)throw new FileNotFoundException("Partition descriptor not found.");
+        var selected=descriptors.Slice(selectedOffset,selectedLength);
         bool tree=U64(selected,0)==1;int start=tree?180:132,fields=tree?104:56;
         ulong size=U64(selected,tree?20:16);
         if(size==0||size>(ulong)image.Length||size>(ulong)maxBytes)throw new InvalidDataException("Invalid protected image size.");
         uint flags=U32(selected,tree?116:68);
         if((flags&~1u)!=0)throw new NotSupportedException("Persistent digest, alternate verification flags or unknown flags.");
-        string algorithm=AsciiField(selected.AsSpan(tree?72:24,32));
+        string algorithm=AsciiField(selected.Slice(tree?72:24,32));
         var contentAlgorithm=AvbHashTree.Algorithm(algorithm);
         int n=checked((int)U32(selected,fields)),s=checked((int)U32(selected,fields+4)),d=checked((int)U32(selected,fields+8));
-        byte[] salt=selected.AsSpan(start+n,s).ToArray(),expected=selected.AsSpan(start+n+s,d).ToArray();
+        byte[] salt=selected.Slice(start+n,s).ToArray(),expected=selected.Slice(start+n+s,d).ToArray();
         if(d!=(algorithm=="sha256"?32:64))throw new NotSupportedException("Missing or unsupported embedded digest.");
         string? treeStatus=null;
         if(!tree)
@@ -162,7 +163,7 @@ public static class AvbVerifier
         {
             uint dataBlock=U32(selected,44),hashBlock=U32(selected,48);
             ulong offset=U64(selected,28),length=U64(selected,36);
-            if(U32(selected,16)!=1||dataBlock!=hashBlock||offset<size||offset>(ulong)image.Length||length>(ulong)image.Length-offset)
+            if(U32(selected,16)!=1||dataBlock!=hashBlock||dataBlock is <512 or >65536||offset<size||offset>(ulong)image.Length||length>(ulong)image.Length-offset)
                 throw new NotSupportedException("Unsupported hashtree geometry.");
             var (root,generated)=AvbHashTree.Build(image,(long)size,checked((int)dataBlock),algorithm,salt,256L*1024*1024,token);
             if(!CryptographicOperations.FixedTimeEquals(root,expected)||length!=(ulong)generated.Length)
