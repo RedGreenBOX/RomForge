@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 namespace RomForge.Core;
@@ -50,6 +51,7 @@ public static class PortPlanner
         // Build properties are untrusted assertions. Independent verification remains mandatory.
         foreach(string code in new[]{"device-region","rollback","oem-provenance","kernel-module-abi","vintf","selinux","avb","partition-budgets","real-device-test"})
             Issue(code,"Independent "+code+" verification is still required.");
+        var byRole=sources.ToDictionary(s=>s.Role,s=>s.Images.ToDictionary(i=>i.Name,StringComparer.OrdinalIgnoreCase),StringComparer.Ordinal);
         var candidates=new List<PortCandidate>();
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var source in sources)
@@ -66,7 +68,7 @@ public static class PortPlanner
                 candidates.Add(new(name,"none","blocked","Protected or unclassified partition; no automatic selection.",null));
                 continue;
             }
-            var selected=sources.Single(s=>s.Role==role).Images.FirstOrDefault(x=>x.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
+            var selected=byRole[role].GetValueOrDefault(name);
             if(selected==null)
             {
                 Issue("missing-partition",name+" missing from required "+role+" source.");
@@ -97,6 +99,10 @@ public static class PortPlanner
             props=BuildPropertyReader.Read(reader);propertyOrigin="external build.prop";
         }
         var images=new List<PortImage>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);int scanned=0;
+        const int bufferSize=256*1024;
+        byte[] buffer=ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
         foreach(string path in Directory.EnumerateFiles(dir))
         {
             token.ThrowIfCancellationRequested();
@@ -108,10 +114,20 @@ public static class PortPlanner
                 throw new InvalidDataException("Invalid or duplicate image name.");
             await using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous|FileOptions.SequentialScan);
             long length=input.Length;if(length<=0)throw new InvalidDataException("Empty image.");
-            byte[] prefix=new byte[12288];int n=await input.ReadAtLeastAsync(prefix.AsMemory(),prefix.Length,false,token);
-            var kind=ImageProbe.Identify(prefix.AsSpan(0,n));
-            input.Position=0;var digest=await SHA256.HashDataAsync(input,token);
-            if(input.Length!=length)throw new InvalidDataException("Image changed during analysis.");
+            int n=await input.ReadAtLeastAsync(buffer.AsMemory(0,12288),12288,false,token);
+            var kind=ImageProbe.Identify(buffer.AsSpan(0,n));
+            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData(buffer,0,n);
+            long read=n;
+            while(read<length)
+            {
+                token.ThrowIfCancellationRequested();
+                int take=(int)Math.Min(bufferSize,length-read);
+                await input.ReadExactlyAsync(buffer.AsMemory(0,take),token);
+                hash.AppendData(buffer,0,take);read+=take;
+            }
+            if(read!=length||input.ReadByte()!=-1||input.Length!=length)throw new InvalidDataException("Image changed during analysis.");
+            var digest=hash.GetHashAndReset();
             images.Add(new(name,length,Convert.ToHexStringLower(digest),kind));
             if(props==null&&name.Equals("system",StringComparison.OrdinalIgnoreCase)&&kind is ImageKind.Ext4 or ImageKind.Erofs)
             {
@@ -125,6 +141,8 @@ public static class PortPlanner
                 {propertyError="Automatic build.prop read failed: "+e.Message;}
             }
         }
+        }
+        finally{ArrayPool<byte>.Shared.Return(buffer);}
         return new(role,dir,props,images.OrderBy(x=>x.Name,StringComparer.Ordinal).ToArray(),propertyOrigin,propertyError);
     }
 }

@@ -26,6 +26,7 @@ public static class PortPipelineExecutor
             throw new InvalidDataException("Super source size or hash mismatch.");
         SuperMetadata super;
         using(var stream=File.OpenRead(sourceSuper))super=SuperMetadataReader.Read(stream,recipe.Slot);
+        var available=super.Partitions.Select(p=>p.Name).ToHashSet(StringComparer.Ordinal);
         var names=new HashSet<string>(StringComparer.Ordinal);
         var inputs=new List<string>();
         long reservedContent=0;
@@ -33,7 +34,7 @@ public static class PortPipelineExecutor
         {
             token.ThrowIfCancellationRequested();
             if(!Regex.IsMatch(job.Partition,@"\A(?:system|system_ext|product|vendor|odm|vendor_dlkm|odm_dlkm|system_dlkm|my_[a-z0-9_]+)(?:_[ab])?\z",RegexOptions.CultureInvariant)||
-                !names.Add(job.Partition)||!super.Partitions.Any(x=>x.Name==job.Partition)||job.Rebuild.Partition!=job.Partition)
+                !names.Add(job.Partition)||!available.Contains(job.Partition)||job.Rebuild.Partition!=job.Partition)
                 throw new InvalidDataException("Explicit unique existing OS partition required.");
             if(!Path.IsPathFullyQualified(job.Workspace))throw new InvalidDataException("Absolute workspace path required.");
             string workspace=Path.GetFullPath(job.Workspace);inputs.Add(workspace);
@@ -61,8 +62,7 @@ public static class PortPipelineExecutor
         {
             string jobsDirectory=Directory.CreateDirectory(Path.Combine(stage,"jobs")).FullName;
             var completed=new List<PipelinePartitionResult>();
-            var selected=new List<RebuiltPartitionSelection>();
-            var signedReplacements=new List<SuperReplacement>();
+            var replacements=new List<SuperReplacement>();
             foreach(var job in recipe.Partitions)
             {
                 token.ThrowIfCancellationRequested();
@@ -81,7 +81,12 @@ public static class PortPipelineExecutor
                 var result=await PartitionRebuilder.BuildAsync(workspace,rebuilt,rebuild,token);
                 if(!result.ObservedMatch||result.Comparison.DifferenceCount!=0||result.Comparison.UnknownCount!=0)
                     throw new InvalidDataException("Rebuilt partition differs from the expected workspace.");
-                selected.Add(new(job.Partition,rebuilt,result.Sha256));
+                if(result.Status!="EXPERIMENTAL_OBSERVED_MATCH"||result.FlashEnabled||result.ImageFile!="partition.img"||result.Partition!=job.Partition||result.Bytes<=0)
+                    throw new InvalidDataException("Invalid rebuild result for Super assembly.");
+                string imagePath=Path.Combine(rebuilt,result.ImageFile);
+                ImageWorkspace.Ordinary(imagePath);
+                if(new FileInfo(imagePath).Length!=result.Bytes)throw new InvalidDataException("Rebuilt image length mismatch.");
+                if(signing==null)replacements.Add(new(job.Partition,imagePath,result.Sha256));
                 string? signedImage=null;AvbSigningResult? signed=null;
                 if(signing!=null)
                 {
@@ -92,33 +97,21 @@ public static class PortPipelineExecutor
                     signedImage="jobs/"+job.Partition+"/signed.img";
                     signed=AvbWriter.Build(Path.Combine(rebuilt,result.ImageFile),Path.Combine(stage,signedImage),keyPem!,
                         policy.Recipe(result.Sha256,result.Bytes,recipe.MaxSuperBytes),token);
-                    signedReplacements.Add(new(job.Partition,Path.Combine(stage,signedImage),signed.OutputSha256));
+                    replacements.Add(new(job.Partition,Path.Combine(stage,signedImage),signed.OutputSha256));
                     signed=signed with{Output=signedImage};
                 }
                 completed.Add(new(job.Partition,result.ManifestSha256,result.Sha256,result.Bytes,
                     "jobs/"+job.Partition+"/rebuilt/rebuild-report.json",signedImage,signed));
             }
-            SuperBuildRecipe superRecipe;
-            if(signing==null)
-            {
-                phase="super-prepare";
-                string prepared=Path.Combine(stage,"prepared");
-                var prep=new SuperPreparationRecipe(1,recipe.Slot,recipe.MaxSuperBytes,recipe.ReserveBytes,sourceDigest,selected.AsReadOnly());
-                await SuperRecipePreparer.PrepareAsync(sourceSuper,prepared,prep,token);
-                superRecipe=SuperBuildRecipe.ReadFile(Path.Combine(prepared,"super-recipe.json"));
-            }
-            else
-            {
-                // The unsigned rebuild report stays untouched. Allocation uses the
-                // separately verified final signed lengths and SHA-256 values.
-                superRecipe=new(recipe.Slot,recipe.MaxSuperBytes,recipe.ReserveBytes,sourceDigest,signedReplacements.AsReadOnly());
-            }
+            // The rebuilds are owned by this transaction. Reuse them directly instead of
+            // duplicating all images in a second preparation directory. The builder checks
+            // capacity, source digest, replacement digests and readback independently.
+            var superRecipe=new SuperBuildRecipe(recipe.Slot,recipe.MaxSuperBytes,recipe.ReserveBytes,sourceDigest,replacements.AsReadOnly());
             phase="super-resize";
             var built=await ResizedSuperBuilder.BuildAsync(sourceSuper,Path.Combine(stage,"super.img"),superRecipe,token);
-            if(signing!=null)
-                foreach(var replacement in signedReplacements)
-                    if(!built.PartitionHashes.TryGetValue(replacement.Partition,out string? sha)||sha!=replacement.Sha256)
-                        throw new InvalidDataException("Signed Super partition readback mismatch.");
+            foreach(var replacement in replacements)
+                if(!built.PartitionHashes.TryGetValue(replacement.Partition,out string? sha)||sha!=SuperBuildRecipe.Digest(replacement.Sha256))
+                    throw new InvalidDataException("Super partition readback mismatch.");
             var final=new PortPipelineResult(output,"EXPERIMENTAL_SUPER", "super.img",built.Sha256,built.Bytes,
                 completed.AsReadOnly(),false,false);
             using(var file=File.Create(Path.Combine(stage,"pipeline-report.json")))JsonSerializer.Serialize(file,final,RecipeJson.Options);

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Cryptography;
 using RomForge.Core;
 internal static class PortChecks
 {
@@ -26,7 +27,13 @@ internal static class PortChecks
         {
             Prop(b,"onyx");Prop(d,"donor");Prop(s,"onyx","ro.mi.os.version.name=OS4.0\n");
             Img(b,"boot");Img(b,"vendor");Img(b,"system");Img(d,"system");Img(d,"boot");Img(d,"my_product");Img(d,"persist");Img(d,"modem");Img(s,"modem");
+            byte[] large=new byte[1024*1024+17];
+            new Random(42).NextBytes(large);
+            File.WriteAllBytes(Path.Combine(d,"large.img"),large);
             var plan=await PortPlanner.AnalyzeAsync(profile,b,d,s);
+            Assert(plan.Sources[1].Images.Single(x=>x.Name=="large").Sha256==Convert.ToHexStringLower(SHA256.HashData(large)));
+            Assert(plan.Sources[0].Images.Single(x=>x.Name=="boot").Sha256==Convert.ToHexStringLower(SHA256.HashData("ANDROID!"u8)));
+            try{await PortPlanner.AnalyzeAsync(profile,b,d,s,new CancellationToken(true));throw new Exception("Cancellation ignored.");}catch(OperationCanceledException){}
             Assert(plan.Status=="ANALYSIS_ONLY"&&!plan.FlashEnabled);
             Assert(plan.Candidates.Single(x=>x.Partition=="boot").Role=="base"&&plan.Candidates.Single(x=>x.Partition=="system").Role=="donor");
             Assert(plan.Candidates.Single(x=>x.Partition=="persist").Status=="blocked"&&plan.Candidates.Single(x=>x.Partition=="modem").Role=="stock");
@@ -41,6 +48,6 @@ internal static class PortChecks
             try{await PortPlanner.AnalyzeAsync(profile,b,d,s);throw new Exception("Oversized build.prop accepted.");}catch(InvalidDataException){}
         }
         finally{root.Delete(true);}
-        Console.WriteLine("16 port analysis checks passed");
+        Console.WriteLine("19 port analysis checks passed");
     }
 }

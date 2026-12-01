@@ -68,7 +68,7 @@ public static class PartitionRebuilder
             WorkspaceManifest after;
             using(var input=File.OpenRead(imagePath))
                 after=ImageWorkspace.Export(input,Path.Combine(stage,"observed"),recipe.MaxContentBytes,token);
-            var compare=WorkspaceRoundtrip.Compare(before,after);
+            var compare=WorkspaceRoundtrip.Compare(before,after,token);
             bool observed=compare.ObservedMatch&&before.TraversalComplete&&after.TraversalComplete;
             var result=new PartitionRebuildResult(output,recipe.Partition,imageFile,builtBytes,builtSha,digest,
                 observed?"EXPERIMENTAL_OBSERVED_MATCH":"EXPERIMENTAL_DIFFERENCES",observed,false,false,compare);

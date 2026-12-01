@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,6 +30,8 @@ public static class PortRecipeExecutor
             throw new InvalidDataException("Source identity or required-partition checks failed; run port-adapt first.");
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var jobs=new List<(PortSelection Selection,PortImage Image,string Source)>();
+        var candidates=analysis.Candidates.ToDictionary(c=>c.Partition,StringComparer.OrdinalIgnoreCase);
+        var sourcePaths=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);
         long total=0;
         foreach(var s in recipe.Partitions)
         {
@@ -37,7 +40,7 @@ public static class PortRecipeExecutor
                 !s.Partition.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||
                 !seen.Add(s.Partition)||s.Role is not ("base" or "donor"))
                 throw new InvalidDataException("Invalid, duplicate or non-OS selection. Stock firmware remains inventory-only.");
-            var candidate=analysis.Candidates.SingleOrDefault(c=>c.Partition.Equals(s.Partition,StringComparison.OrdinalIgnoreCase));
+            var candidate=candidates.GetValueOrDefault(s.Partition);
             if(candidate==null||candidate.Status!="review"||candidate.Role!=s.Role||candidate.Image==null)
                 throw new InvalidDataException("Selection is outside current adapter policy: "+s.Partition);
             var image=candidate.Image;
@@ -51,8 +54,23 @@ public static class PortRecipeExecutor
                 !dtbo&&image.Kind is not (ImageKind.Ext4 or ImageKind.Erofs or ImageKind.Sparse))
                 throw new InvalidDataException("Unexpected partition format: "+s.Partition);
             var dir=analysis.Sources.Single(x=>x.Role==s.Role).Directory;
-            string source=Directory.EnumerateFiles(dir).Single(p=>Path.GetExtension(p).Equals(".img",StringComparison.OrdinalIgnoreCase)&&
-                Path.GetFileNameWithoutExtension(p).Equals(image.Name,StringComparison.Ordinal));
+            if(!sourcePaths.TryGetValue(dir,out var paths))
+            {
+                paths=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                int scanned=0;
+                foreach(string path in Directory.EnumerateFiles(dir))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(++scanned>10000)throw new InvalidDataException("Source directory entry limit exceeded.");
+                    if(!Path.GetExtension(path).Equals(".img",StringComparison.OrdinalIgnoreCase))continue;
+                    if(!paths.TryAdd(Path.GetFileNameWithoutExtension(path),path))
+                        throw new InvalidDataException("Duplicate source image after inventory.");
+                }
+                sourcePaths.Add(dir,paths);
+            }
+            if(!paths.TryGetValue(image.Name,out string? source)||
+                !Path.GetFileNameWithoutExtension(source).Equals(image.Name,StringComparison.Ordinal))
+                throw new InvalidDataException("Source image changed after inventory.");
             ImageWorkspace.Ordinary(source);
             jobs.Add((s,image,source));total+=image.Bytes;
         }
@@ -67,16 +85,19 @@ public static class PortRecipeExecutor
         }
         string stage=Path.Combine(parent.FullName,".romforge-port-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
+        byte[]? rented=null;
         try
         {
             string images=Directory.CreateDirectory(Path.Combine(stage,"partitions")).FullName;
-            var rows=new List<StagedPortPartition>();byte[] buffer=new byte[1024*1024];
+            var rows=new List<StagedPortPartition>();const int bufferSize=1024*1024;
+            var buffer=rented=ArrayPool<byte>.Shared.Rent(bufferSize);
             foreach(var job in jobs)
             {
                 token.ThrowIfCancellationRequested();
                 string name=job.Selection.Partition.ToLowerInvariant()+".img";
                 string dest=Path.Combine(images,name);
-                await using var input=File.OpenRead(job.Source);
+                ImageWorkspace.Ordinary(job.Source);
+                await using var input=new FileStream(job.Source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous|FileOptions.SequentialScan);
                 if(input.Length!=job.Image.Bytes)throw new InvalidDataException("Source size changed.");
                 if(job.Selection.Partition.Equals("dtbo",StringComparison.OrdinalIgnoreCase))_ = DtboReader.Read(input);
                 else if(job.Image.Kind is ImageKind.Boot or ImageKind.VendorBoot)_ = BootImageReader.Read(input);
@@ -88,7 +109,7 @@ public static class PortRecipeExecutor
                     while(left>0)
                     {
                         token.ThrowIfCancellationRequested();
-                        int n=(int)Math.Min(left,buffer.Length);
+                        int n=(int)Math.Min(left,bufferSize);
                         await input.ReadExactlyAsync(buffer.AsMemory(0,n),token);
                         hash.AppendData(buffer,0,n);await sink.WriteAsync(buffer.AsMemory(0,n),token);left-=n;
                     }
@@ -103,7 +124,7 @@ public static class PortRecipeExecutor
                 JsonSerializer.Serialize(file,result,RecipeJson.Options);
             token.ThrowIfCancellationRequested();Directory.Move(stage,output);return result;
         }
-        finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+        finally{if(rented!=null)ArrayPool<byte>.Shared.Return(rented);if(Directory.Exists(stage))Directory.Delete(stage,true);}
     }
 }
 internal static class RecipeJson
