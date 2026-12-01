@@ -127,6 +127,7 @@ public sealed partial class MainWindow : Window
     }
     private void ShowPage(string tag,FrameworkElement? page)
     {
+        if(activePage=="images"&&tag!="images")tools?.ReleaseImage();
         PageHost.Children.Clear();
         if(page!=null)PageHost.Children.Add(page);
         PageHost.Visibility=page==null?Visibility.Collapsed:Visibility.Visible;

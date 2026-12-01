@@ -22,9 +22,25 @@ public partial class App : Application
         try
         {
             StartupDiagnostics.Write("OnLaunched");
+            long started=System.Diagnostics.Stopwatch.GetTimestamp();
             window = new MainWindow();
+            StartupDiagnostics.Write($"MainWindow constructed: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
             window.Activate();
             StartupDiagnostics.Write("MainWindow.Activated");
+            StartupDiagnostics.Write($"MainWindow activation requested: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+            if(window.Content is FrameworkElement root)
+            {
+                if(root.IsLoaded)StartupDiagnostics.Write($"MainWindow loaded: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+                else
+                {
+                    void Loaded(object sender,RoutedEventArgs e)
+                    {
+                        root.Loaded-=Loaded;
+                        StartupDiagnostics.Write($"MainWindow loaded: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+                    }
+                    root.Loaded+=Loaded;
+                }
+            }
             if (Environment.GetEnvironmentVariable("ROMFORGE_SMOKE_TEST") == "1") StartSmokeHeartbeat(window);
         }
         catch (Exception error) { StartupDiagnostics.Fatal("MainWindow", error); }

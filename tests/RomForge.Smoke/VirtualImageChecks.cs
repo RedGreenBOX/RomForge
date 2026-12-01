@@ -70,6 +70,24 @@ internal static class VirtualImageChecks
             Check(ImageBrowser.Inspect(source,"/build.prop").Text=="a=b");
             var exported=ImageBrowser.Extract(source,"/build.prop",outPath,3);
             Check(exported.Bytes==3&&File.ReadAllText(outPath)=="a=b");
+            var session=new ImageBrowserSession(source);
+            try
+            {
+                Check(session.List("/").Children.Count==2);
+                using(var canceled=new CancellationTokenSource())
+                {
+                    canceled.Cancel();
+                    Reject<OperationCanceledException>(()=>session.List("/",canceled.Token));
+                }
+                Check(session.Inspect("/build.prop").Text=="a=b");
+                string sessionOutput=Path.Combine(dir.FullName,"session-output");
+                Check(session.Extract("/build.prop",sessionOutput,3).Sha256==exported.Sha256);
+                Check(File.ReadAllText(sessionOutput)=="a=b");
+            }
+            finally{session.Dispose();}
+            Reject<ObjectDisposedException>(()=>session.List("/"));
+            using(var refresh=new ImageBrowserSession(source))
+                Check(refresh.List("/").Children.Count==2);
             using(var image=FileSystemImage.OpenRead(source))
             {
                 string workspace=Path.Combine(dir.FullName,"workspace");
@@ -96,6 +114,6 @@ internal static class VirtualImageChecks
             Reject<InvalidDataException>(()=>FileSystemImage.OpenRead(source,maxSparseBytes:1024));
         }
         finally{dir.Delete(true);}
-        Console.WriteLine("34 virtual filesystem checks passed");
+        Console.WriteLine("40 virtual filesystem checks passed");
     }
 }

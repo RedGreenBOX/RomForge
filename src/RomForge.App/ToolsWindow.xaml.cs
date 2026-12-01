@@ -11,6 +11,7 @@ public sealed partial class ToolsWindow : UserControl
     private const int PageSize=500;
     private IReadOnlyList<VirtualNode> directoryEntries=Array.Empty<VirtualNode>();
     private int directoryPage;
+    private ImageBrowserSession? browser;
     private sealed record PartitionRow(string Name,string Label,ulong Bytes);
     private CancellationTokenSource? running;
     private bool closed,picking;
@@ -21,12 +22,26 @@ public sealed partial class ToolsWindow : UserControl
     private readonly Window owner;
     internal bool IsBusy=>running!=null||picking;
     internal void RequestCancellation()=>running?.Cancel();
-    internal void Shutdown(){closed=true;RequestCancellation();}
+    internal void Shutdown(){closed=true;RequestCancellation();if(running==null)ReleaseImage();}
+    internal void ReleaseImage()
+    {
+        browser?.Dispose();browser=null;listedImage=null;listedPath=null;
+        directoryEntries=Array.Empty<VirtualNode>();directoryPage=0;
+        ImageEntries.ItemsSource=null;DirectoryPageLabel.Text="0 элементов";
+        PreviousDirectoryPage.IsEnabled=NextDirectoryPage.IsEnabled=false;ImageReport.Text="";
+    }
+    private ImageBrowserSession Browser(string image,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(browser!=null&&!StringComparer.OrdinalIgnoreCase.Equals(browser.ImagePath,image)){browser.Dispose();browser=null;}
+        return browser??=new ImageBrowserSession(image,token);
+    }
     public ToolsWindow(Window owner)
     {
         this.owner=owner;
         HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
         InitializeComponent();
+        ImagePath.TextChanged+=(_,_)=>{if(running==null&&browser!=null)ReleaseImage();};
         
     }
     private static string Required(string value)
@@ -57,6 +72,7 @@ public sealed partial class ToolsWindow : UserControl
         finally
         {
             running=null;
+            if(closed)ReleaseImage();
             if(!closed){Tabs.IsEnabled=true;CancelButton.IsEnabled=false;Busy.IsActive=false;}
         }
     }
@@ -79,7 +95,7 @@ public sealed partial class ToolsWindow : UserControl
     }
     private async Task LoadDirectory(string image,string path)
     {
-        await Run(t=>ImageBrowser.List(image,path,t),result=>
+        await Run(t=>Browser(image,t).List(path,t),result=>
         {
             listedImage=image;listedPath=result.Path;VirtualPath.Text=result.Path;
             directoryEntries=result.Children;directoryPage=0;ShowDirectoryPage();
@@ -114,7 +130,7 @@ public sealed partial class ToolsWindow : UserControl
         catch(Exception error){Error(error);}
     }
     private async void ListImage(object sender,RoutedEventArgs e)
-    {try{await LoadDirectory(Required(ImagePath.Text),VirtualPath.Text);}catch(Exception error){Error(error);}}
+    {if(closed||running!=null||picking)return;try{string image=Required(ImagePath.Text);string path=VirtualPath.Text;ReleaseImage();await LoadDirectory(image,path);}catch(Exception error){Error(error);}}
     private async void ParentImage(object sender,RoutedEventArgs e)
     {
         try
@@ -141,7 +157,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var (image,path)=Node(row);
             if(row.Type==0x4000)await LoadDirectory(image,path);
-            else await Run(t=>Show(ImageBrowser.Inspect(image,path,t),t),r=>ImageReport.Text=r);
+            else await Run(t=>Show(Browser(image,t).Inspect(path,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -150,7 +166,7 @@ public sealed partial class ToolsWindow : UserControl
         try
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите элемент."));
-            await Run(t=>Show(ImageBrowser.Inspect(image,path,t),t),r=>ImageReport.Text=r);
+            await Run(t=>Show(Browser(image,t).Inspect(path,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -160,7 +176,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите файл."));
             string dest=Required(ExtractPath.Text);
-            await Run(t=>Show(ImageBrowser.Extract(image,path,dest,4L*1024*1024*1024,t),t),r=>ImageReport.Text=r);
+            await Run(t=>Show(Browser(image,t).Extract(path,dest,4L*1024*1024*1024,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }

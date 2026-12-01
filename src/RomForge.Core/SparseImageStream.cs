@@ -14,13 +14,15 @@ public sealed class SparseImageStream : Stream
     private readonly List<Chunk> chunks;
     private readonly long length;
     private readonly bool leaveOpen;
-    private readonly CancellationToken token;
+    private CancellationToken token;
     private long position;
     private bool disposed;
 
     private SparseImageStream(Stream input,List<Chunk> chunks,long length,uint crc,bool leaveOpen,CancellationToken token)
     {this.input=input;this.chunks=chunks;this.length=length;Crc32=crc;this.leaveOpen=leaveOpen;this.token=token;}
 
+    // A session owns this stream and replaces its token only between sequential calls.
+    internal void SetReadCancellation(CancellationToken cancellationToken){Check();token=cancellationToken;}
     public uint Crc32{get;}
     public int IndexedChunks=>chunks.Count;
     public static SparseImageStream Open(Stream source,long maxOutputBytes,CancellationToken token=default,bool leaveOpen=false)
