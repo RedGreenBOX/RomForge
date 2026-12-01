@@ -20,6 +20,7 @@ public sealed partial class ErofsFlatReader
         if((packed.Mode&0xf000)!=0x8000||packed.DataLayout is not (0 or 2))
             throw new NotSupportedException("Only flat packed inode fragments supported.");
         if(start>packed.Size||inode.Size>packed.Size-start)throw new InvalidDataException("Fragment outside packed inode.");
+        ValidateFlatRange(packed);
         byte[] buffer=new byte[info.BlockSize];
         ulong left=inode.Size;
         while(left>0)

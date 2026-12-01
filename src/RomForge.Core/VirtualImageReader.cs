@@ -50,10 +50,12 @@ public sealed class VirtualImageReader
         string[] parts=path[1..].Split('/');
         if(parts.Length>128||parts.Any(x=>x.Length==0||x is "." or ".."))throw new ArgumentException("Invalid virtual path.");
         VirtualNode current=Root;
+        var visited=new HashSet<ulong>();
         foreach(string part in parts)
         {
             token.ThrowIfCancellationRequested();
             if(current.Type!=0x4000)throw new NotSupportedException("Cannot follow links or non-directory path components.");
+            if(!visited.Add(current.Id))throw new InvalidDataException("Directory cycle in virtual path.");
             VirtualNode? child;
             if(cacheMetadata&&cachedChildren!=null&&cachedDirectory==current.Id)
                 child=cachedChildren.GetValueOrDefault(part);
@@ -67,7 +69,9 @@ public sealed class VirtualImageReader
                 }
                 else child=children.SingleOrDefault(x=>x.Name.Equals(part,StringComparison.Ordinal));
             }
-            if(child==null)return null;current=child;
+            if(child==null)return null;
+            if(child.Type==0x4000&&visited.Contains(child.Id))throw new InvalidDataException("Directory cycle in virtual path.");
+            current=child;
         }
         return current;
     }

@@ -7,7 +7,7 @@ internal static class VirtualImageChecks
     static void W64(byte[] b,int p,ulong v)=>BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(p),v);
     static void Check(bool ok){if(!ok)throw new Exception("Virtual image assertion failed.");}
     static void Reject<T>(Action a)where T:Exception{try{a();}catch(T){return;}throw new Exception("Expected "+typeof(T).Name);}
-    static byte[] Erofs(byte value)
+    internal static byte[] Erofs(byte value)
     {
         byte[] img=new byte[16384];W32(img,1024,0xe0f5e1e2);img[1036]=12;W64(img,1040,3);
         W32(img,1060,4);W32(img,1064,1);

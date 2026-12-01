@@ -21,12 +21,17 @@ public sealed partial class ErofsFlatReader
         int shared=body[4],pos=12+4*shared;
         if(pos>body.Length)throw new InvalidDataException("Invalid shared xattr count.");
         var result=new List<ErofsXattr>();var seen=new HashSet<(byte,string)>();
+        const int attributeBudget=4*1024*1024;
+        int attributeBytes=0;
         void Add(ReadOnlySpan<byte> entry,bool isShared)
         {
             int n=entry[0];byte index=entry[1];int v=U16(entry,2);
             if(index is <1 or >6)throw new NotSupportedException("Unknown or long xattr namespace.");
             if(n+v>entry.Length-4)throw new InvalidDataException("Truncated EROFS xattr.");
             if(entry.Slice(4,n).Contains((byte)0))throw new InvalidDataException("Invalid xattr name.");
+            if(n+v>attributeBudget-attributeBytes||result.Count>=65536)
+                throw new InvalidDataException("EROFS xattr evidence limit exceeded.");
+            attributeBytes+=n+v;
             string name=Convert.ToHexStringLower(entry.Slice(4,n));
             if(!seen.Add((index,name)))throw new InvalidDataException("Duplicate xattr.");
             result.Add(new(index,name,Convert.ToBase64String(entry.Slice(4+n,v)),isShared));

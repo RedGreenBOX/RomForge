@@ -17,7 +17,6 @@ public sealed class Ext4Reader
     private readonly ulong descriptorStart;
     private readonly bool wide,hasType,metadataCsum;
     private readonly uint checksumSeed,blocksPerGroup;
-    private readonly HashSet<uint> verifiedBitmapGroups=new();
     private readonly MetadataCache<uint,ulong>? groupCache;
     private readonly MetadataCache<uint,byte[]>? inodeCache;
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
@@ -78,7 +77,6 @@ public sealed class Ext4Reader
         if(metadataCsum)
         {
             Ext4Checksums.VerifyGroup(checksumSeed,group,desc);
-            if(!verifiedBitmapGroups.Contains(group))
             {
                 ushort flags=U16(desc,18);
                 void CheckBitmap(bool inode)
@@ -91,7 +89,7 @@ public sealed class Ext4Reader
                     ReadAt(image,block*info.BlockSize,bitmap,info.FileSystemBytes);
                     Ext4Checksums.VerifyBitmap(checksumSeed,bitmap,checked((int)(inode?perGroup:blocksPerGroup)),desc,inode);
                 }
-                CheckBitmap(false);CheckBitmap(true);verifiedBitmapGroups.Add(group);
+                CheckBitmap(false);CheckBitmap(true);
             }
         }
         ulong table=U32(desc,8);if(wide)table|=(ulong)U32(desc,40)<<32;
@@ -111,6 +109,7 @@ public sealed class Ext4Reader
     public Ext4Inode ReadInode(uint n)=>Parse(n,RawInode(n));
     private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if((inode.Flags&0x10000804)!=0)throw new NotSupportedException("Compressed, encrypted or inline EXT data.");
         ulong blocks=inode.Size/info.BlockSize+(inode.Size%info.BlockSize==0?0ul:1ul);
         var map=new List<(ulong Logical,ulong Count,ulong Physical,bool Zero)>();
@@ -125,8 +124,10 @@ public sealed class Ext4Reader
         if((inode.Flags&0x80000)!=0)
         {
             var visited=new HashSet<ulong>();
+            var physicalRanges=new List<(ulong Start,ulong End)>();
             void Walk(ReadOnlySpan<byte> node,int depth,ulong lower,ulong upper)
             {
+                token.ThrowIfCancellationRequested();
                 if(depth<0||depth>5||U16(node,0)!=0xf30a||U16(node,6)!=depth)
                     throw new InvalidDataException("Invalid EXT extent tree header.");
                 int count=U16(node,2),max=U16(node,4);
@@ -136,6 +137,7 @@ public sealed class Ext4Reader
                 ulong previous=0;
                 for(int i=0;i<count;i++)
                 {
+                    token.ThrowIfCancellationRequested();
                     int pos=12+12*i;ulong logical=U32(node,pos);
                     if(logical<lower||logical>=upper||(i>0&&logical<=previous))
                         throw new InvalidDataException("Unordered EXT extent tree.");
@@ -147,6 +149,7 @@ public sealed class Ext4Reader
                         ulong physical=U32(node,pos+4)|((ulong)U16(node,pos+8)<<32);
                         if(physical==0||physical>=info.BlockCount||visited.Count>=65536||!visited.Add(physical))
                             throw new InvalidDataException("Invalid or cyclic EXT extent index.");
+                        physicalRanges.Add((physical,physical+1));
                         var child=new byte[info.BlockSize];
                         ReadAt(image,physical*info.BlockSize,child,info.FileSystemBytes);
                         if(metadataCsum)Ext4Checksums.VerifyExtent(Ext4Checksums.InodeSeed(checksumSeed,inode.Number,U32(b,100)),child);
@@ -159,6 +162,8 @@ public sealed class Ext4Reader
                         ulong phys=U32(node,pos+8)|((ulong)U16(node,pos+6)<<32);
                         if(length==0||length>next-logical||phys==0||phys>=info.BlockCount||length>info.BlockCount-phys)
                             throw new InvalidDataException("Invalid EXT leaf extent.");
+                        if(physicalRanges.Count>=1_000_000)throw new InvalidDataException("EXT physical range limit exceeded.");
+                        physicalRanges.Add((phys,phys+length));
                         if(logical>=blocks){if(uninit)continue;throw new InvalidDataException("Extent after EOF.");}
                         if(!uninit&&length>blocks-logical)throw new InvalidDataException("Extent past EOF.");
                         if(map.Count>=1_000_000)throw new InvalidDataException("EXT extent limit exceeded.");
@@ -166,7 +171,17 @@ public sealed class Ext4Reader
                     }
                 }
             }
+            if(blocks>1ul<<32)throw new InvalidDataException("EXT logical extent capacity exceeded.");
             Walk(b.AsSpan(40,60),U16(b,46),0,1ul<<32);
+            token.ThrowIfCancellationRequested();
+            physicalRanges.Sort(static (a,b)=>a.Start.CompareTo(b.Start));
+            ulong physicalEnd=0;
+            foreach(var range in physicalRanges)
+            {
+                token.ThrowIfCancellationRequested();
+                if(range.Start<physicalEnd)throw new InvalidDataException("Overlapping EXT physical extents or index blocks.");
+                physicalEnd=range.End;
+            }
         }
         else
         {
@@ -200,6 +215,7 @@ public sealed class Ext4Reader
                 ulong stride=span/fanout;
                 for(int i=0;i<(int)fanout;i++)
                 {
+                    if((i&255)==0)token.ThrowIfCancellationRequested();
                     ulong at=logical+(ulong)i*stride;
                     if(at>=blocks)break;
                     uint child=U32(table,i*4);
@@ -387,7 +403,9 @@ public sealed class Ext4Reader
                         {
                             var nameBytes=bytes.Slice(pos+8,len);
                             if(len==0||nameBytes.Contains((byte)0)||nameBytes.Contains((byte)'/'))throw new InvalidDataException("Invalid EXT name.");
-                            string name=StrictUtf8.GetString(nameBytes);
+                            string name;
+                            try{name=StrictUtf8.GetString(nameBytes);}
+                            catch(DecoderFallbackException error){throw new InvalidDataException("Invalid UTF-8 EXT directory name.",error);}
                             if(!names.Add(name))throw new InvalidDataException("Duplicate EXT name.");
                             if(name is not ("." or ".."))
                             {

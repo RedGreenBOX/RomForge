@@ -57,6 +57,7 @@ public sealed partial class ErofsFlatReader
             return;
         }
         if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported data layout.");
+        ValidateFlatRange(inode);
         const int bufferSize=256*1024;
         byte[] buffer=ArrayPool<byte>.Shared.Rent((int)Math.Min((ulong)bufferSize,Math.Max(1ul,inode.Size)));
         try
@@ -78,6 +79,7 @@ public sealed partial class ErofsFlatReader
         if((inode.Mode&0xf000)!=0x4000)throw new InvalidDataException("Not a directory inode.");
         if(inode.Size>64*1024*1024)throw new InvalidDataException("Directory scan limit exceeded.");
         if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported directory layout.");
+        ValidateFlatRange(inode);
         var result=new List<ErofsDirectoryEntry>();var seen=new HashSet<string>(StringComparer.Ordinal);
         byte[] data=new byte[directoryBlock];ulong position=0;
         while(position<inode.Size)
@@ -98,7 +100,9 @@ public sealed partial class ErofsFlatReader
                 if(i+12==first){int zero=bytes.IndexOf((byte)0);if(zero>=0)bytes=bytes[..zero];}
                 if(bytes.Length is <1 or >255||bytes.Contains((byte)0)||bytes.Contains((byte)'/'))
                     throw new InvalidDataException("Invalid directory name.");
-                string name=StrictUtf8.GetString(bytes);
+                string name;
+                try{name=StrictUtf8.GetString(bytes);}
+                catch(DecoderFallbackException error){throw new InvalidDataException("Invalid UTF-8 EROFS directory name.",error);}
                 if(!seen.Add(name))throw new InvalidDataException("Duplicate directory entry.");
                 if(name is "." or "..")continue;
                 if(result.Count>=100_000)throw new InvalidDataException("Directory entry limit exceeded.");
@@ -113,10 +117,34 @@ public sealed partial class ErofsFlatReader
         var inode=ReadInode(nid);
         if((inode.Mode&0xf000)!=0xa000||inode.Size==0||inode.Size>4096)
             throw new InvalidDataException("Invalid symbolic link.");
+        ValidateFlatRange(inode);
         var target=new byte[(int)inode.Size];
         ReadFlat(inode,0,target);
         if(target.Contains((byte)0))throw new InvalidDataException("NUL in symbolic link.");
         return target;
+    }
+    // Validate the entire physical mapping before writing any file data.
+    private void ValidateFlatRange(ErofsInode inode)
+    {
+        if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported flat data layout.");
+        ulong full=inode.DataLayout==2?inode.Size/info.BlockSize*info.BlockSize:inode.Size;
+        if(full!=0)
+        {
+            if(inode.StartBlock==uint.MaxValue)throw new NotSupportedException("Flat hole not implemented.");
+            ulong start=(ulong)inode.StartBlock*info.BlockSize;
+            if(start>info.FileSystemBytes||full>info.FileSystemBytes-start)
+                throw new InvalidDataException("Flat EROFS data outside image.");
+        }
+        ulong tailBytes=inode.Size-full;
+        if(tailBytes!=0)
+        {
+            ulong metadataBytes=(uint)inode.InodeBytes+XattrBytes(inode);
+            if(inode.InodeOffset>info.FileSystemBytes||metadataBytes>info.FileSystemBytes-inode.InodeOffset)
+                throw new InvalidDataException("EROFS inline metadata outside image.");
+            ulong tail=inode.InodeOffset+metadataBytes;
+            if(tailBytes>info.FileSystemBytes-tail||tailBytes>info.BlockSize-tail%info.BlockSize)
+                throw new InvalidDataException("Inline EROFS tail outside metadata block.");
+        }
     }
     private void ReadFlat(ErofsInode inode,ulong position,Span<byte> data)
     {
