@@ -72,15 +72,19 @@ public sealed partial class MainWindow : Window
     internal void RunUiSmoke()
     {
         StartupDiagnostics.Write("Testing all operation forms");
+        var visited=new HashSet<int>();
+        var expectedIds=Enumerable.Range(0,56).ToHashSet();
         for(int category=0;category<Category.Items.Count;category++)
         {
             Category.SelectedIndex=category;
             for(int index=0;index<Operation.Items.Count;index++)
             {
                 Operation.SelectedIndex=index;
-                if(SelectedKind<0)throw new InvalidOperationException("Operation selection failed");
+                if(!expectedIds.Contains(SelectedKind))throw new InvalidOperationException("Operation selection failed");
+                visited.Add(SelectedKind);
             }
         }
+        if(!visited.SetEquals(expectedIds))throw new InvalidOperationException("Missing operation forms: "+string.Join(",",expectedIds.Except(visited)));
         Category.SelectedIndex=0;
         Operation.SelectedIndex=0;
         foreach(int index in new[]{1,2,3,4,0})
@@ -89,7 +93,7 @@ public sealed partial class MainWindow : Window
             string expected=(string)((ListViewItem)Navigation.Items[index]).Tag;
             if(activePage!=expected)throw new InvalidOperationException("Navigation failed: "+expected+" / "+NavigationStatus.Text);
         }
-        StartupDiagnostics.Write("UI navigation and operation forms passed");
+        StartupDiagnostics.Write("UI navigation and operation forms passed: "+visited.Count+"/56");
     }
     private bool PageBusy()=>activePage switch
     {

@@ -72,8 +72,13 @@ static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;}
     ("port",PortChecks.Run),("virtual-image",Sync(VirtualImageChecks.Run)),
     ("patch-codec",Sync(PatchCodecChecks.Run)),("erofs",Sync(ErofsAdvancedChecks.Run)),
     ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
-    ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run))
+    ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run)),("operation-adapters",OperationAdapterChecks.Run)
 ];
+if(args.Length==2&&args[0]=="--benchmark")
+{
+    await PerformanceChecks.Run(args[1]);
+    return 0;
+}
 if(args.Length==1&&args[0]=="--list")
 {
     foreach(var group in groups)Console.WriteLine(group.Name);
