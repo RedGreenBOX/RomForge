@@ -13,6 +13,14 @@ internal static class PatchCodecChecks
         Check(Lz4BlockDecoder.Decode([0x30,97,98,99],3).SequenceEqual("abc"u8.ToArray()));
         Check(Lz4BlockDecoder.Decode([0x14,97,1,0,0x50,98,99,100,101,102],14).SequenceEqual("aaaaaaaaabcdef"u8.ToArray()));
         Check(Lz4BlockDecoder.Decode([0],0).Length==0);
+        Reject<OperationCanceledException>(()=>Lz4BlockDecoder.Decode([0],0,token:new CancellationToken(true)));
+        // Non-power-of-two offsets exercise overlapping repeat expansion.
+        foreach(int distance in new[]{2,3,7,17,257})
+        {
+            byte[] repeated=new byte[65539];
+            for(int i=0;i<repeated.Length;i++)repeated[i]=(byte)(i%distance);
+            Check(Lz4BlockDecoder.Decode(Lz4BlockEncoder.Encode(repeated),repeated.Length).SequenceEqual(repeated));
+        }
         byte[] literal=[0xf0,5,..Enumerable.Repeat((byte)1,20)];
         Check(Lz4BlockDecoder.Decode(literal,20).All(x=>x==1));
         Reject<InvalidDataException>(()=>Lz4BlockDecoder.Decode([0x10,97,0,0],8));
@@ -56,6 +64,6 @@ internal static class PatchCodecChecks
         var fs=new Ext4Reader(new MemoryStream(ext));
         Check(fs.ReadAllXattrs(2).Single().ValueBase64=="dGVzdA==");
         W16(ext,entry+2,32);Reject<InvalidDataException>(()=>fs.ReadAllXattrs(2));
-        Console.WriteLine("37 patch, codec and external xattr checks passed");
+        Console.WriteLine("43 patch, codec and external xattr checks passed");
     }
 }

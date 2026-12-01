@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using static RomForge.Core.FileSystemInspector;
 namespace RomForge.Core;
@@ -197,20 +198,34 @@ public sealed class Ext4Reader
     private void Copy(Ext4Inode inode,byte[] raw,Stream output,long maxBytes,CancellationToken token)
     {
         if(maxBytes<0||inode.Size>(ulong)maxBytes)throw new InvalidDataException("EXT output limit exceeded.");
-        var map=Map(inode,raw,token);byte[] buf=new byte[info.BlockSize];ulong position=0;int index=0;
-        while(position<inode.Size)
+        token.ThrowIfCancellationRequested();
+        var map=Map(inode,raw,token);
+        const int bufferSize=256*1024;
+        byte[] buf=ArrayPool<byte>.Shared.Rent((int)Math.Min((ulong)bufferSize,Math.Max(1ul,inode.Size)));
+        try
         {
-            token.ThrowIfCancellationRequested();ulong block=position/info.BlockSize;
-            while(index<map.Count&&block>=map[index].Logical+map[index].Count)index++;
-            int n=(int)Math.Min((ulong)buf.Length,inode.Size-position);
-            if(index<map.Count&&block>=map[index].Logical&&!map[index].Zero)
-                ReadAt(image,(map[index].Physical+block-map[index].Logical)*info.BlockSize,buf.AsSpan(0,n),info.FileSystemBytes);
-            else buf.AsSpan(0,n).Clear();
-            output.Write(buf,0,n);position+=(uint)n;
+            ulong position=0;int index=0;
+            while(position<inode.Size)
+            {
+                token.ThrowIfCancellationRequested();ulong block=position/info.BlockSize;
+                while(index<map.Count&&block>=map[index].Logical+map[index].Count)index++;
+                bool mapped=index<map.Count&&block>=map[index].Logical;
+                ulong end=mapped?checked((map[index].Logical+map[index].Count)*info.BlockSize):
+                    index<map.Count?checked(map[index].Logical*info.BlockSize):inode.Size;
+                ulong available=Math.Min(inode.Size,end)-position;
+                int n=(int)Math.Min((ulong)Math.Min(bufferSize,buf.Length),available);
+                if(n<=0)throw new InvalidDataException("Invalid EXT mapping progress.");
+                if(mapped&&!map[index].Zero)
+                    ReadAt(image,checked((map[index].Physical+block-map[index].Logical)*info.BlockSize+position%info.BlockSize),buf.AsSpan(0,n),info.FileSystemBytes);
+                else buf.AsSpan(0,n).Clear();
+                output.Write(buf,0,n);position+=(uint)n;
+            }
         }
+        finally{ArrayPool<byte>.Shared.Return(buf);}
     }
     public void CopyRegularFile(uint number,Stream output,long maxBytes,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         byte[] raw=RawInode(number);var inode=Parse(number,raw);
         if((inode.Mode&0xf000)!=0x8000||!output.CanWrite||ReferenceEquals(image,output))
             throw new ArgumentException("Regular inode and separate writable output required.");

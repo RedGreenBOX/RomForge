@@ -48,12 +48,23 @@ internal static class BootExtChecks
         using var data=new MemoryStream();fs.CopyRegularFile(3,data,3);Assert(data.ToArray().SequenceEqual("xyz"u8.ToArray()));
         Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),2));
         Reject<InvalidDataException>(()=>fs.ReadInode(17));
+        Reject<OperationCanceledException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3,new CancellationToken(true)));
+        // Two contiguous blocks followed by a hole and a final partial block.
+        var multi=(byte[])ext.Clone();
+        U32(multi,child+4,3075);U16(multi,child+42,2);U16(multi,child+56,2);
+        U32(multi,child+64,3);U16(multi,child+68,1);U32(multi,child+72,10);
+        Array.Fill(multi,(byte)0x65,7168,2048);
+        Array.Fill(multi,(byte)0x76,10240,3);
+        using var contiguous=new MemoryStream();
+        new Ext4Reader(new MemoryStream(multi)).CopyRegularFile(3,contiguous,3075);
+        var expected=new byte[3075];Array.Fill(expected,(byte)0x65,0,2048);Array.Fill(expected,(byte)0x76,3072,3);
+        Assert(contiguous.ToArray().SequenceEqual(expected));
         // Replace the inline extent with a depth-one index to block 8.
         Array.Clear(ext,child+52,48);U16(ext,child+46,1);U32(ext,child+56,8);
         U16(ext,8192,0xf30a);U16(ext,8194,1);U16(ext,8196,84);U16(ext,8208,1);U32(ext,8212,7);
         using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
         U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("22 boot, DTBO and EXT checks passed");
+        Console.WriteLine("24 boot, DTBO and EXT checks passed");
     }
 }

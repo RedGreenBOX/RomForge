@@ -1,3 +1,4 @@
+using System.Buffers;
 using static RomForge.Core.FileSystemInspector;
 namespace RomForge.Core;
 
@@ -136,13 +137,25 @@ public sealed partial class ErofsFlatReader
         foreach(var cluster in clusters)
         {
             token.ThrowIfCancellationRequested();
-            byte[] block=new byte[checked(cluster.PhysicalBlocks*4096)];
-            ReadAt(image,(ulong)cluster.PhysicalBlock*4096,block,info.FileSystemBytes);
-            if(!cluster.Compressed){output.Write(block,0,cluster.DecodedBytes);continue;}
-            int start=0;while(start<block.Length&&block[start]==0)start++;
-            if(start==block.Length)throw new InvalidDataException("Missing LZ4 payload.");
-            byte[] decoded=Lz4BlockDecoder.Decode(block.AsSpan(start),cluster.DecodedBytes);
-            output.Write(decoded);
+            int physicalBytes=checked(cluster.PhysicalBlocks*4096);
+            byte[] block=ArrayPool<byte>.Shared.Rent(physicalBytes);
+            try
+            {
+                ReadAt(image,(ulong)cluster.PhysicalBlock*4096,block.AsSpan(0,physicalBytes),info.FileSystemBytes);
+                if(!cluster.Compressed){output.Write(block,0,cluster.DecodedBytes);continue;}
+                int start=0;while(start<physicalBytes&&block[start]==0)start++;
+                if(start==physicalBytes)throw new InvalidDataException("Missing LZ4 payload.");
+                byte[] decoded=ArrayPool<byte>.Shared.Rent(cluster.DecodedBytes);
+                try
+                {
+                    var span=decoded.AsSpan(0,cluster.DecodedBytes);
+                    int actual=Lz4BlockDecoder.DecodeInto(block.AsSpan(start,physicalBytes-start),span,token);
+                    if(actual!=span.Length)throw new InvalidDataException("LZ4 decoded length mismatch.");
+                    output.Write(span);
+                }
+                finally{ArrayPool<byte>.Shared.Return(decoded);}
+            }
+            finally{ArrayPool<byte>.Shared.Return(block);}
         }
     }
 }

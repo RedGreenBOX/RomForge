@@ -23,7 +23,7 @@ public static class Lz4LegacyFrame
             if(size==0||size>MaxEncodedBlock||size>(uint)(bytes.Length-pos))
                 throw new InvalidDataException("Invalid legacy LZ4 block size.");
             int limit=(int)Math.Min(Block,maxDecodedBytes-output.Length);
-            byte[] decoded=Lz4BlockDecoder.DecodeBounded(bytes.Slice(pos,(int)size),limit);
+            byte[] decoded=Lz4BlockDecoder.DecodeBounded(bytes.Slice(pos,(int)size),limit,token);
             pos+=(int)size;
             if(decoded.Length==0||(pos<bytes.Length&&decoded.Length!=Block))
                 throw new InvalidDataException("Invalid legacy LZ4 block length.");

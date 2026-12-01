@@ -5,35 +5,57 @@ namespace RomForge.Core;
 /// Input must be exactly one block, output length supplied by the container.</summary>
 public static class Lz4BlockDecoder
 {
-    public static byte[] Decode(ReadOnlySpan<byte> input,int decodedBytes,int maxDecodedBytes=16*1024*1024)
+    public static byte[] Decode(ReadOnlySpan<byte> input,int decodedBytes,int maxDecodedBytes=16*1024*1024,CancellationToken token=default)
     {
         if(decodedBytes<0||maxDecodedBytes<0||decodedBytes>maxDecodedBytes)
             throw new InvalidDataException("LZ4 output limit exceeded.");
-        byte[] result=DecodeBounded(input,decodedBytes);
+        byte[] result=DecodeBounded(input,decodedBytes,token);
         if(result.Length!=decodedBytes)throw new InvalidDataException("LZ4 decoded length mismatch.");
         return result;
     }
-    public static byte[] DecodeBounded(ReadOnlySpan<byte> input,int maxDecodedBytes)
+    public static byte[] DecodeBounded(ReadOnlySpan<byte> input,int maxDecodedBytes,CancellationToken token=default)
     {
         if(maxDecodedBytes<0||maxDecodedBytes>16*1024*1024)throw new InvalidDataException("Invalid LZ4 output bound.");
+        token.ThrowIfCancellationRequested();
         var output=new byte[maxDecodedBytes];
+        int actual=DecodeInto(input,output,token);
+        return actual==output.Length?output:output.AsSpan(0,actual).ToArray();
+    }
+    internal static int DecodeInto(ReadOnlySpan<byte> input,Span<byte> output,CancellationToken token=default)
+    {
+        if(output.Length>16*1024*1024)throw new InvalidDataException("Invalid LZ4 output bound.");
+        token.ThrowIfCancellationRequested();
         int i=0,o=0;
         while(i<input.Length)
         {
-            byte token=input[i++];
-            int literals=Length(input,ref i,token>>4,output.Length-o);
+            token.ThrowIfCancellationRequested();
+            byte marker=input[i++];
+            int literals=Length(input,ref i,marker>>4,output.Length-o);
             if(literals>input.Length-i)throw new InvalidDataException("Truncated LZ4 literals.");
-            input.Slice(i,literals).CopyTo(output.AsSpan(o));i+=literals;o+=literals;
+            input.Slice(i,literals).CopyTo(output[o..]);i+=literals;o+=literals;
             if(i==input.Length)
             {
-                return o==output.Length?output:output.AsSpan(0,o).ToArray();
+                return o;
             }
             if(input.Length-i<2)throw new InvalidDataException("Truncated LZ4 offset.");
             int distance=BinaryPrimitives.ReadUInt16LittleEndian(input[i..]);i+=2;
             if(distance==0||distance>o||output.Length-o<4)throw new InvalidDataException("Invalid LZ4 match.");
-            int length=4+Length(input,ref i,token&15,output.Length-o-4);
-            // Bytewise overlapping match is required by LZ4.
-            for(int j=0;j<length;j++)output[o+j]=output[o-distance+j];
+            int length=4+Length(input,ref i,marker&15,output.Length-o-4);
+            // Seed with already decoded bytes, then double the available repeating prefix.
+            // CopyTo has memmove semantics; each source region is fully initialized.
+            if(distance==1)output.Slice(o,length).Fill(output[o-1]);
+            else
+            {
+                int copied=Math.Min(distance,length);
+                output.Slice(o-distance,copied).CopyTo(output[o..]);
+                while(copied<length)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int take=Math.Min(copied,length-copied);
+                    output.Slice(o,take).CopyTo(output[(o+copied)..]);
+                    copied+=take;
+                }
+            }
             o+=length;
         }
         throw new InvalidDataException("Missing terminal literal sequence.");

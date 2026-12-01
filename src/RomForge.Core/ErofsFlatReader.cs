@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using static RomForge.Core.FileSystemInspector;
 namespace RomForge.Core;
@@ -12,6 +13,7 @@ public sealed partial class ErofsFlatReader
     private readonly Stream image;
     private readonly FileSystemInfo info;
     private readonly uint directoryBlock;
+    private static readonly UTF8Encoding StrictUtf8=new(false,true);
     public ulong RootNid=>info.RootNid!.Value;
     public ErofsFlatReader(Stream image)
     {
@@ -49,13 +51,19 @@ public sealed partial class ErofsFlatReader
             return;
         }
         if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported data layout.");
-        var buffer=new byte[info.BlockSize];ulong position=0;
-        while(position<inode.Size)
+        const int bufferSize=256*1024;
+        byte[] buffer=ArrayPool<byte>.Shared.Rent((int)Math.Min((ulong)bufferSize,Math.Max(1ul,inode.Size)));
+        try
         {
-            token.ThrowIfCancellationRequested();
-            int count=(int)Math.Min((ulong)buffer.Length,inode.Size-position);
-            ReadFlat(inode,position,buffer.AsSpan(0,count));output.Write(buffer,0,count);position+=(uint)count;
+            ulong position=0;
+            while(position<inode.Size)
+            {
+                token.ThrowIfCancellationRequested();
+                int count=(int)Math.Min((ulong)Math.Min(bufferSize,buffer.Length),inode.Size-position);
+                ReadFlat(inode,position,buffer.AsSpan(0,count));output.Write(buffer,0,count);position+=(uint)count;
+            }
         }
+        finally{ArrayPool<byte>.Shared.Return(buffer);}
     }
     public IReadOnlyList<ErofsDirectoryEntry> ListDirectory(ulong nid,CancellationToken token=default)
     {
@@ -83,7 +91,7 @@ public sealed partial class ErofsFlatReader
                 if(i+12==first){int zero=bytes.IndexOf((byte)0);if(zero>=0)bytes=bytes[..zero];}
                 if(bytes.Length is <1 or >255||bytes.Contains((byte)0)||bytes.Contains((byte)'/'))
                     throw new InvalidDataException("Invalid directory name.");
-                string name=new UTF8Encoding(false,true).GetString(bytes);
+                string name=StrictUtf8.GetString(bytes);
                 if(!seen.Add(name))throw new InvalidDataException("Duplicate directory entry.");
                 if(name is "." or "..")continue;
                 if(result.Count>=100_000)throw new InvalidDataException("Directory entry limit exceeded.");

@@ -1,3 +1,4 @@
+using System.Buffers;
 namespace RomForge.Core;
 
 public static class SuperPartitionExtractor
@@ -19,6 +20,7 @@ public static class SuperPartitionExtractor
         var remaining = partition.SizeBytes;
         foreach (var extent in partition.Extents)
         {
+            token.ThrowIfCancellationRequested();
             if (extent.Sectors > remaining / SectorSize)
                 throw new InvalidDataException($"{partition.Name}: extent length exceeds the partition size.");
             var bytes = extent.Sectors * SectorSize;
@@ -39,19 +41,21 @@ public static class SuperPartitionExtractor
         if (partition.SizeBytes == 0)
             return;
 
-        var buffer = new byte[BufferSize];
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
+        {
         foreach (var extent in partition.Extents)
         {
             var bytes = extent.Sectors * SectorSize;
             if (extent.Type == 0)
                 image.Position = (long)(extent.TargetSector * SectorSize);
             else
-                Array.Clear(buffer);
+                buffer.AsSpan(0,BufferSize).Clear();
 
             while (bytes > 0)
             {
                 token.ThrowIfCancellationRequested();
-                var count = (int)Math.Min((ulong)buffer.Length, bytes);
+                var count = (int)Math.Min((ulong)BufferSize, bytes);
                 var chunk = buffer.AsMemory(0, count);
                 if (extent.Type == 0)
                     await image.ReadExactlyAsync(chunk, token);
@@ -59,5 +63,7 @@ public static class SuperPartitionExtractor
                 bytes -= (ulong)count;
             }
         }
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 }
