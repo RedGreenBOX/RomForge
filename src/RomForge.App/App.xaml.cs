@@ -5,6 +5,7 @@ namespace RomForge.App;
 public partial class App : Application
 {
     private MainWindow? window;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? smokeTimer;
     public App()
     {
         UnhandledException += (_, e) =>
@@ -25,7 +26,29 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("ROMFORGE_SMOKE_TEST") == "1") window.RunUiSmoke();
             window.Activate();
             StartupDiagnostics.Write("MainWindow.Activated");
+            if (Environment.GetEnvironmentVariable("ROMFORGE_SMOKE_TEST") == "1") StartSmokeHeartbeat(window);
         }
         catch (Exception error) { StartupDiagnostics.Fatal("MainWindow", error); }
+    }
+    private void StartSmokeHeartbeat(MainWindow main)
+    {
+        nint hwnd=WinRT.Interop.WindowNative.GetWindowHandle(main);
+        if(hwnd==0) throw new InvalidOperationException("Main window HWND is missing");
+        StartupDiagnostics.Write("SMOKE HWND="+hwnd.ToInt64());
+        int ticks=0;
+        smokeTimer=main.DispatcherQueue.CreateTimer();
+        smokeTimer.Interval=TimeSpan.FromMilliseconds(500);
+        smokeTimer.IsRepeating=true;
+        smokeTimer.Tick+=(_,_) =>
+        {
+            if(main.Content is FrameworkElement root && root.IsLoaded && root.ActualWidth>0 && root.ActualHeight>0)
+            {
+                ticks++;
+                StartupDiagnostics.Write("SMOKE UI heartbeat "+ticks);
+                if(ticks>=8) { smokeTimer?.Stop(); StartupDiagnostics.Write("SMOKE UI ready"); }
+            }
+        };
+        main.Closed+=(_,_)=>{smokeTimer?.Stop();StartupDiagnostics.Write("SMOKE window closed");};
+        smokeTimer.Start();
     }
 }
