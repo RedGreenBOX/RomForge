@@ -20,7 +20,7 @@ public static class WorkspaceRoundtrip
         }
         if(!before.TraversalComplete||!after.TraversalComplete)Add("/","traversal",false);
         // Link equivalence uses observed aliases, not numeric inode equality.
-        var bLinks=LinkRepresentatives(before);var aLinks=LinkRepresentatives(after);
+        var bLinks=LinkRepresentatives(before,token);var aLinks=LinkRepresentatives(after,token);
         foreach(string path in paths)
         {
             token.ThrowIfCancellationRequested();
@@ -51,13 +51,21 @@ public static class WorkspaceRoundtrip
     private static string[] Normalize(IReadOnlyList<WorkspaceXattr> entries)=>entries.Select(x=>
         x.NamespaceIndex+":"+Convert.ToHexStringLower(Convert.FromHexString(x.NameHex))+":"+Convert.ToBase64String(Convert.FromBase64String(x.ValueBase64)))
         .Order(StringComparer.Ordinal).ToArray();
-    private static Dictionary<string,string> LinkRepresentatives(WorkspaceManifest manifest)
+    private static Dictionary<string,string> LinkRepresentatives(WorkspaceManifest manifest,CancellationToken token)
     {
-        var result=new Dictionary<string,string>(StringComparer.Ordinal);
-        foreach(var group in manifest.Entries.Where(e=>e.Node.Type is 0x8000 or 0xa000).GroupBy(e=>e.Node.Id))
+        var firstById=new Dictionary<ulong,string>();
+        foreach(var e in manifest.Entries)
         {
-            string first=group.Select(e=>e.Path).Order(StringComparer.Ordinal).First();
-            foreach(var e in group)result.Add(e.Path,first);
+            token.ThrowIfCancellationRequested();
+            if(e.Node.Type is not (0x8000 or 0xa000))continue;
+            if(!firstById.TryGetValue(e.Node.Id,out var first)||StringComparer.Ordinal.Compare(e.Path,first)<0)
+                firstById[e.Node.Id]=e.Path;
+        }
+        var result=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var e in manifest.Entries)
+        {
+            token.ThrowIfCancellationRequested();
+            if(e.Node.Type is 0x8000 or 0xa000)result.Add(e.Path,firstById[e.Node.Id]);
         }
         return result;
     }

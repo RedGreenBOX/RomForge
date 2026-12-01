@@ -74,7 +74,23 @@ internal static class NativeWriterChecks
             string compressed=Path.Combine(temp.FullName,"compressed.img");
             NativeErofsWriter.Build(erofs,compressed,new(1,Digest(erofs),budget,budget,0,"lz4",true,true));
             Verify(compressed);
-            Console.WriteLine("4 synthetic native image roundtrips passed; multi-block directories and deterministic checksummed EXT4 verified");
+            foreach(var (workspace,backend,format,compression) in new[]{
+                (ext,"native-ext4","ext4","none"),(erofs,"native-erofs","erofs","lz4")})
+            {
+                string output=Path.Combine(temp.FullName,backend+"-rebuild");
+                var rebuilt=PartitionRebuilder.BuildAsync(workspace,output,
+                    new(1,"system_a",Digest(workspace),format,"/system",budget,budget,compression,null,null,backend))
+                    .GetAwaiter().GetResult();
+                if(!rebuilt.ObservedMatch||rebuilt.Comparison.DifferenceCount!=0||rebuilt.Comparison.UnknownCount!=0)
+                    throw new Exception("Observation-only rebuild mismatch.");
+                string observed=Path.Combine(output,"observed");
+                var ledger=ImageWorkspace.ReadManifest(observed);
+                if(Directory.Exists(Path.Combine(observed,"blobs"))||
+                    ledger.Entries.Any(e=>e.Node.Type==0x8000&&(e.Blob!=null||e.Sha256==null||e.ContentStatus!="observed")))
+                    throw new Exception("Unexpected observation blobs or missing evidence.");
+                Verify(Path.Combine(output,rebuilt.ImageFile));
+            }
+            Console.WriteLine("4 synthetic native image roundtrips and 2 observation-only partition rebuilds passed");
         }
         finally{temp.Delete(true);}
     }

@@ -17,15 +17,37 @@ public static class ImageWorkspace
     {
         if(maxBytes<0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
         token.ThrowIfCancellationRequested();
-        var fs=new VirtualImageReader(image);
-        var format=fs.Format;
         destination=NewDestination(destination);
         string stage=destination+"."+Guid.NewGuid().ToString("N")+".partial";
         Directory.CreateDirectory(stage);
         try
         {
             string blobs=Directory.CreateDirectory(Path.Combine(stage,"blobs")).FullName;
-            var inventory=fs.Inventory(0,token);
+            var manifest=Scan(image,blobs,maxBytes,token);
+            WriteManifest(Path.Combine(stage,"workspace.json"),manifest);
+            token.ThrowIfCancellationRequested();Directory.Move(stage,destination);return manifest;
+        }
+        finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+    }
+
+    /// <summary>Read actual filesystem evidence without materializing any regular-file blobs.
+    /// The returned ledger is for comparison only, not a rebuildable workspace.</summary>
+    public static WorkspaceManifest Observe(Stream image,long maxBytes,CancellationToken token=default)
+        =>Scan(image,null,maxBytes,token);
+
+    internal static void WriteManifest(string path,WorkspaceManifest manifest)
+    {
+        using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write);
+        JsonSerializer.Serialize(file,manifest,Json);
+    }
+
+    private static WorkspaceManifest Scan(Stream image,string? blobs,long maxBytes,CancellationToken token)
+    {
+        if(maxBytes<0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        token.ThrowIfCancellationRequested();
+        var fs=new VirtualImageReader(image);
+        var format=fs.Format;
+        var inventory=fs.Inventory(0,token);
             var rows=new List<WorkspaceEntry>();long total=0,attributeChars=0;
             foreach(var entry in inventory.Entries)
             {
@@ -44,11 +66,11 @@ public static class ImageWorkspace
                     if(entry.Node.Size>(ulong)(maxBytes-total))status="budget";
                     else
                     {
-                        string id=rows.Count.ToString("D8",System.Globalization.CultureInfo.InvariantCulture)+".bin";
-                        string path=Path.Combine(blobs,id);
+                        string? id=blobs==null?null:rows.Count.ToString("D8",System.Globalization.CultureInfo.InvariantCulture)+".bin";
+                        string? path=id==null?null:Path.Combine(blobs!,id);
                         try
                         {
-                            using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536);
+                            using Stream output=path==null?new CountingDiscardStream():new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536);
                             using var hash=SHA256.Create();
                             using(var sink=new CryptoStream(output,hash,CryptoStreamMode.Write,leaveOpen:true))
                             {
@@ -57,9 +79,9 @@ public static class ImageWorkspace
                             }
                             if((ulong)output.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
                             sha=Convert.ToHexStringLower(hash.Hash!);blob=id;
-                            total+=output.Length;status="exported";
+                            total+=output.Length;status=path==null?"observed":"exported";
                         }
-                        catch(NotSupportedException){File.Delete(path);status="unsupported";}
+                        catch(NotSupportedException){if(path!=null)File.Delete(path);status="unsupported";}
                     }
                 }
                 else if(entry.Node.Type==0xa000)
@@ -76,12 +98,26 @@ public static class ImageWorkspace
                 }
                 rows.Add(new(entry.Path,entry.Node,blob,sha,link,attrs,status,attrStatus));
             }
-            var manifest=new WorkspaceManifest(1,format,inventory.TraversalComplete,total,rows.AsReadOnly(),false);
-            using(var file=new FileStream(Path.Combine(stage,"workspace.json"),FileMode.CreateNew,FileAccess.Write))
-                JsonSerializer.Serialize(file,manifest,Json);
-            token.ThrowIfCancellationRequested();Directory.Move(stage,destination);return manifest;
-        }
-        finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+            token.ThrowIfCancellationRequested();
+            return new WorkspaceManifest(1,format,inventory.TraversalComplete,total,rows.AsReadOnly(),false);
+    }
+
+    // CryptoStream writes into this sink while hashing. Count actual decoded bytes
+    // instead of trusting inode lengths or Stream.Null.Length.
+    private sealed class CountingDiscardStream:Stream
+    {
+        private long length;
+        public override bool CanRead=>false;
+        public override bool CanSeek=>false;
+        public override bool CanWrite=>true;
+        public override long Length=>length;
+        public override long Position{get=>length;set=>throw new NotSupportedException();}
+        public override void Flush(){}
+        public override int Read(byte[] buffer,int offset,int count)=>throw new NotSupportedException();
+        public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
+        public override void SetLength(long value)=>throw new NotSupportedException();
+        public override void Write(byte[] buffer,int offset,int count)=>Write(buffer.AsSpan(offset,count));
+        public override void Write(ReadOnlySpan<byte> buffer)=>length=checked(length+buffer.Length);
     }
 
     public static WorkspaceManifest ReadManifest(string workspace)

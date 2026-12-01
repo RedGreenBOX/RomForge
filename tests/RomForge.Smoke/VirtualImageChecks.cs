@@ -70,9 +70,23 @@ internal static class VirtualImageChecks
             Check(ImageBrowser.Inspect(source,"/build.prop").Text=="a=b");
             var exported=ImageBrowser.Extract(source,"/build.prop",outPath,3);
             Check(exported.Bytes==3&&File.ReadAllText(outPath)=="a=b");
+            using(var image=FileSystemImage.OpenRead(source))
+            {
+                string workspace=Path.Combine(dir.FullName,"workspace");
+                var saved=ImageWorkspace.Export(image,workspace,100);
+                var observed=ImageWorkspace.Observe(image,100);
+                var match=WorkspaceRoundtrip.Compare(saved,observed);
+                Check(match.ObservedMatch&&match.DifferenceCount==0&&match.UnknownCount==0&&observed.ContentBytes==saved.ContentBytes);
+                Check(observed.Entries.All(e=>e.Blob==null)&&observed.Entries.Single(e=>e.Path=="/link").LinkBase64=="YWJj");
+                var bounded=ImageWorkspace.Observe(image,0);
+                Check(!WorkspaceRoundtrip.Compare(saved,bounded).ObservedMatch&&bounded.Entries.Single(e=>e.Path=="/build.prop").ContentStatus=="budget");
+                Reject<OperationCanceledException>(()=>ImageWorkspace.Observe(image,100,new CancellationToken(true)));
+                var different=ImageWorkspace.Observe(new MemoryStream(Erofs((byte)'c')),100);
+                Check(WorkspaceRoundtrip.Compare(saved,different).Differences.Any(e=>e.Path=="/build.prop"&&e.Field=="content"&&e.Status=="different"));
+            }
             Reject<InvalidDataException>(()=>FileSystemImage.OpenRead(source,maxSparseBytes:1024));
         }
         finally{dir.Delete(true);}
-        Console.WriteLine("23 virtual filesystem checks passed");
+        Console.WriteLine("28 virtual filesystem checks passed");
     }
 }

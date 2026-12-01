@@ -67,7 +67,9 @@ public static class PartitionRebuilder
             // be promoted to a Super recipe by the next stage.
             WorkspaceManifest after;
             using(var input=File.OpenRead(imagePath))
-                after=ImageWorkspace.Export(input,Path.Combine(stage,"observed"),recipe.MaxContentBytes,token);
+                after=ImageWorkspace.Observe(input,recipe.MaxContentBytes,token);
+            string observedDirectory=Directory.CreateDirectory(Path.Combine(stage,"observed")).FullName;
+            ImageWorkspace.WriteManifest(Path.Combine(observedDirectory,"workspace.json"),after);
             var compare=WorkspaceRoundtrip.Compare(before,after,token);
             bool observed=compare.ObservedMatch&&before.TraversalComplete&&after.TraversalComplete;
             var result=new PartitionRebuildResult(output,recipe.Partition,imageFile,builtBytes,builtSha,digest,
