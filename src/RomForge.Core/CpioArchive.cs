@@ -18,16 +18,15 @@ public static class CpioArchive
                 if(pos>=archive.Length||archive[pos++]!=0)throw new InvalidDataException("Invalid CPIO padding.");
             }
         }
+        Span<uint> values=stackalloc uint[13];
         while(true)
         {
             token.ThrowIfCancellationRequested();
             if(archive.Length-pos<110||rows.Count>100000)throw new InvalidDataException("Truncated or oversized CPIO.");
             var h=archive.AsSpan(pos,110);bool crc=h[..6].SequenceEqual("070702"u8);
             if(!crc&&!h[..6].SequenceEqual("070701"u8))throw new NotSupportedException("Expected CPIO newc/crc.");
-            var values=new uint[13];
             for(int i=0;i<13;i++)
-                if(!uint.TryParse(Encoding.ASCII.GetString(h.Slice(6+i*8,8)),NumberStyles.AllowHexSpecifier,
-                    CultureInfo.InvariantCulture,out values[i]))throw new InvalidDataException("Invalid CPIO numeric field.");
+                values[i]=Hex(h.Slice(6+i*8,8));
             pos+=110;uint size=values[6],nameSize=values[11];
             if(nameSize is <2 or >4096||nameSize>(uint)(archive.Length-pos))
                 throw new InvalidDataException("Invalid CPIO name length.");
@@ -41,10 +40,11 @@ public static class CpioArchive
                     throw new NotSupportedException("Nonempty trailer or concatenated archive.");
                 return rows.AsReadOnly();
             }
+            if(rows.Count>=100000)throw new InvalidDataException("CPIO entry limit exceeded.");
             ValidatePath(path);
             if(!names.Add(Canonical(path)))throw new InvalidDataException("Duplicate CPIO path.");
             byte[] data=archive.AsSpan(pos,(int)size).ToArray();pos+=(int)size;Pad();
-            if((crc?Sum(data):0)!=values[12])throw new InvalidDataException("CPIO checksum mismatch.");
+            if((crc?Sum(data,token):0)!=values[12])throw new InvalidDataException("CPIO checksum mismatch.");
             var entry=new CpioEntry(path,values[0],values[1],values[2],values[3],values[4],values[5],
                 values[7],values[8],values[9],values[10],crc,data);
             Validate(entry);rows.Add(entry);
@@ -65,7 +65,7 @@ public static class CpioArchive
             byte[] name=Utf8.GetBytes(e.Path);
             if(name.Length>4095)throw new InvalidDataException("CPIO name too long.");
             uint[] values=[e.Inode,e.Mode,e.Uid,e.Gid,e.Links,e.Mtime,(uint)e.Data.Length,
-                e.DevMajor,e.DevMinor,e.RdevMajor,e.RdevMinor,(uint)name.Length+1,e.Crc?Sum(e.Data):0];
+                e.DevMajor,e.DevMinor,e.RdevMajor,e.RdevMinor,(uint)name.Length+1,e.Crc?Sum(e.Data,token):0];
             string header=(e.Crc?"070702":"070701")+string.Concat(values.Select(v=>v.ToString("x8",CultureInfo.InvariantCulture)));
             long alignedName=(110L+name.Length+1+3)&~3L,alignedData=((long)e.Data.Length+3)&~3L;
             if(alignedName+alignedData>maxBytes-output.Length)throw new InvalidDataException("CPIO output exceeds limit.");
@@ -94,5 +94,29 @@ public static class CpioArchive
         if(type!=0x8000&&type!=0xa000&&e.Data.Length!=0)throw new InvalidDataException("Unexpected special-node data.");
         if(type==0xa000&&(e.Data.Length==0||e.Data.Contains((byte)0)))throw new InvalidDataException("Invalid symlink bytes.");
     }
-    private static uint Sum(byte[] data){uint n=0;foreach(byte b in data)n=unchecked(n+b);return n;}
+    private static uint Hex(ReadOnlySpan<byte> bytes)
+    {
+        uint result=0;
+        foreach(byte b in bytes)
+        {
+            int digit=b is >=(byte)'0' and <=(byte)'9'?b-'0':
+                b is >=(byte)'a' and <=(byte)'f'?b-'a'+10:
+                b is >=(byte)'A' and <=(byte)'F'?b-'A'+10:-1;
+            if(digit<0)throw new InvalidDataException("Invalid CPIO numeric field.");
+            result=(result<<4)|(uint)digit;
+        }
+        return result;
+    }
+    private static uint Sum(byte[] data,CancellationToken token)
+    {
+        uint n=0;
+        for(int offset=0;offset<data.Length;)
+        {
+            token.ThrowIfCancellationRequested();
+            int count=Math.Min(65536,data.Length-offset);
+            foreach(byte b in data.AsSpan(offset,count))n=unchecked(n+b);
+            offset+=count;
+        }
+        token.ThrowIfCancellationRequested();return n;
+    }
 }

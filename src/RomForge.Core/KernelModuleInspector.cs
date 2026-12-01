@@ -7,22 +7,27 @@ public sealed record KernelModuleInfo(int Bits,ushort Machine,string? Vermagic,s
 /// <summary>Bounded read-only ELF relocatable module metadata; not a module ABI or signature verifier.</summary>
 public static class KernelModuleInspector
 {
-    private sealed record Section(uint Name,uint Type,ulong Offset,ulong Size);
+    private readonly record struct Section(uint Name,uint Type,ulong Offset,ulong Size);
     public static KernelModuleInfo Read(Stream file,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         if(!file.CanRead||!file.CanSeek||file.Length<52)throw new InvalidDataException("Truncated module.");
         byte[] header=new byte[64];file.Position=0;file.ReadExactly(header.AsSpan(0,52));
         if(!header.AsSpan(0,4).SequenceEqual(new byte[]{127,69,76,70})||header[5]!=1||header[6]!=1||
             header[4] is not (1 or 2)||U16(header,16)!=1)
             throw new NotSupportedException("Expected raw little-endian ELF relocatable module.");
         bool wide=header[4]==2;
-        if(wide)file.ReadExactly(header.AsSpan(52,12));
+        if(wide)
+        {
+            if(file.Length<64)throw new InvalidDataException("Truncated ELF64 module header.");
+            file.ReadExactly(header.AsSpan(52,12));
+        }
         ulong offset=wide?U64(header,40):U32(header,32);
         int width=U16(header,wide?58:46),count=U16(header,wide?60:48),names=U16(header,wide?62:50);
         if(width!=(wide?64:40)||count is <1 or >8192||names<=0||names>=count||
             offset>(ulong)file.Length||(ulong)(width*count)>(ulong)file.Length-offset)
             throw new NotSupportedException("Unsupported section table geometry.");
-        var sections=new List<Section>();byte[] row=new byte[width];
+        var sections=new List<Section>(count);byte[] row=new byte[width];
         file.Position=(long)offset;
         for(int i=0;i<count;i++)
         {
@@ -39,14 +44,12 @@ public static class KernelModuleInspector
         }
         if(sections[names].Type!=3)throw new InvalidDataException("Missing section string table.");
         byte[] strings=Load(sections[names],4*1024*1024);
-        string Name(uint start)
+        var nameTable=new ElfStringTable(strings,1024,ascii:true);
+        var sectionsNamed=sections.Select(s=>
         {
-            if(start>=strings.Length)throw new InvalidDataException("Invalid section name.");
-            int end=Array.IndexOf(strings,(byte)0,(int)start);
-            if(end<0||end-start>1024)throw new InvalidDataException("Unterminated section name.");
-            return Encoding.ASCII.GetString(strings,(int)start,end-(int)start);
-        }
-        var sectionsNamed=sections.Select(s=>(Section:s,Name:Name(s.Name))).ToArray();
+            token.ThrowIfCancellationRequested();
+            return (Section:s,Name:nameTable.Get(s.Name,allowEmpty:true));
+        }).ToArray();
         var info=sectionsNamed.Where(s=>s.Name==".modinfo").ToArray();
         if(info.Length!=1)throw new NotSupportedException("Unique .modinfo section required.");
         byte[] raw=Load(info[0].Section,1024*1024);

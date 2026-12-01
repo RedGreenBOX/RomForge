@@ -30,7 +30,7 @@ public static class Lz4BlockDecoder
         {
             token.ThrowIfCancellationRequested();
             byte marker=input[i++];
-            int literals=Length(input,ref i,marker>>4,output.Length-o);
+            int literals=Length(input,ref i,marker>>4,output.Length-o,token);
             if(literals>input.Length-i)throw new InvalidDataException("Truncated LZ4 literals.");
             input.Slice(i,literals).CopyTo(output[o..]);i+=literals;o+=literals;
             if(i==input.Length)
@@ -40,7 +40,7 @@ public static class Lz4BlockDecoder
             if(input.Length-i<2)throw new InvalidDataException("Truncated LZ4 offset.");
             int distance=BinaryPrimitives.ReadUInt16LittleEndian(input[i..]);i+=2;
             if(distance==0||distance>o||output.Length-o<4)throw new InvalidDataException("Invalid LZ4 match.");
-            int length=4+Length(input,ref i,marker&15,output.Length-o-4);
+            int length=4+Length(input,ref i,marker&15,output.Length-o-4,token);
             // Seed with already decoded bytes, then double the available repeating prefix.
             // CopyTo has memmove semantics; each source region is fully initialized.
             if(distance==1)output.Slice(o,length).Fill(output[o-1]);
@@ -60,7 +60,7 @@ public static class Lz4BlockDecoder
         }
         throw new InvalidDataException("Missing terminal literal sequence.");
     }
-    private static int Length(ReadOnlySpan<byte> input,ref int i,int initial,int limit)
+    private static int Length(ReadOnlySpan<byte> input,ref int i,int initial,int limit,CancellationToken token)
     {
         int length=initial;
         if(length>limit)throw new InvalidDataException("LZ4 length exceeds output.");
@@ -70,6 +70,7 @@ public static class Lz4BlockDecoder
             do
             {
                 if(i>=input.Length)throw new InvalidDataException("Truncated LZ4 length.");
+                if((i&4095)==0)token.ThrowIfCancellationRequested();
                 b=input[i++];
                 if(b>limit-length)throw new InvalidDataException("LZ4 length exceeds output.");
                 length+=b;
