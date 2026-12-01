@@ -60,6 +60,28 @@ public sealed partial class MainWindow : Window
         VersionLabel.Text="RomForge "+(typeof(MainWindow).Assembly.GetName().Version?.ToString()??"dev")+" · "+System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
         Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
+    internal void RunUiSmoke()
+    {
+        StartupDiagnostics.Write("Testing all operation forms");
+        for(int category=0;category<Category.Items.Count;category++)
+        {
+            Category.SelectedIndex=category;
+            for(int index=0;index<Operation.Items.Count;index++)
+            {
+                Operation.SelectedIndex=index;
+                if(SelectedKind<0)throw new InvalidOperationException("Operation selection failed");
+            }
+        }
+        Category.SelectedIndex=0;
+        Operation.SelectedIndex=0;
+        foreach(int index in new[]{1,2,3,4,0})
+        {
+            Navigation.SelectedIndex=index;
+            string expected=(string)((ListViewItem)Navigation.Items[index]).Tag;
+            if(activePage!=expected)throw new InvalidOperationException("Navigation failed: "+expected+" / "+NavigationStatus.Text);
+        }
+        StartupDiagnostics.Write("UI navigation and operation forms passed");
+    }
     private bool PageBusy()=>activePage switch
     {
         "operations"=>running!=null||picking,"projects"=>wizard?.IsBusy==true,"images"=>tools?.IsBusy==true,
@@ -185,7 +207,7 @@ public sealed partial class MainWindow : Window
         if(changed)
         {
             Source.Text="";Recipe.Text="";Destination.Text="";previousOperation=n;
-            fullReport=null;Report.Text="";SummaryList.ItemsSource=null;
+            fullReport=null;Report.Text="";SummaryList.Children.Clear();
             TechnicalDetails.Visibility=Visibility.Collapsed;SaveReportButton.IsEnabled=false;
             ResultMessage.Text="Здесь появятся результаты обработки.";Status.Text="Готово к работе";
         }
@@ -389,7 +411,7 @@ public sealed partial class MainWindow : Window
         var request=new OperationRequest(kind,Source.Text.Trim(),Destination.Text.Trim(),Recipe.Text.Trim(),Budget.Text.Trim(),Slot.Text.Trim());
         using var cts=new CancellationTokenSource();running=cts;
         fullReport=null;RefreshButtons();
-        Report.Text="";SummaryList.ItemsSource=null;TechnicalDetails.Visibility=Visibility.Collapsed;ResultMessage.Text="Обработка данных…";Status.Text="Выполняется…";
+        Report.Text="";SummaryList.Children.Clear();TechnicalDetails.Visibility=Visibility.Collapsed;ResultMessage.Text="Обработка данных…";Status.Text="Выполняется…";
         try
         {
             // No native filesystem work on the UI thread; cancellation is cooperative.
@@ -403,7 +425,8 @@ public sealed partial class MainWindow : Window
                 fullReport=result;
                 using var document=JsonDocument.Parse(result);
                 var root=document.RootElement;
-                SummaryList.ItemsSource=root.ValueKind==JsonValueKind.Object?root.EnumerateObject().Take(32).Select(p=>p.Name+": "+Describe(p.Value)).ToArray():new[]{Describe(root)};
+                foreach(string summary in root.ValueKind==JsonValueKind.Object?root.EnumerateObject().Take(32).Select(p=>p.Name+": "+Describe(p.Value)).ToArray():new[]{Describe(root)})
+                    SummaryList.Children.Add(new TextBlock{Text=summary,TextWrapping=TextWrapping.Wrap});
                 ResultMessage.Text="Обработка завершена. Полный отчёт доступен для сохранения.";
                 TechnicalDetails.Visibility=Visibility.Visible;
                 const int previewLimit=512*1024;

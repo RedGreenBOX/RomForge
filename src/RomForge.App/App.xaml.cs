@@ -22,6 +22,7 @@ public partial class App : Application
         {
             StartupDiagnostics.Write("OnLaunched");
             window = new MainWindow();
+            if (Environment.GetEnvironmentVariable("ROMFORGE_SMOKE_TEST") == "1") window.RunUiSmoke();
             window.Activate();
             StartupDiagnostics.Write("MainWindow.Activated");
         }
