@@ -60,7 +60,12 @@ internal static class ContainerMutationChecks
         Mutate(sparse,0,sparse.Length,1801,"Sparse",RunSparse);
         var super=SuperMetadataChecks.CreateImage();
         RunSuper(super);
-        Mutate(super,4096,8192+444,1802,"Super",RunSuper);
+        Mutate(super,13312,444,1802,"Super",bytes=>
+        {
+            // Damage both copies identically; single-copy corruption should fall back.
+            bytes.AsSpan(13312,444).CopyTo(bytes.AsSpan(15360));
+            RunSuper(bytes);
+        });
         // Recompute checksums to reach the actual table validator, not just digest rejection.
         var corrupt=SuperMetadataChecks.CreateImage();
         foreach(int at in new[]{13312,15360})
@@ -71,6 +76,22 @@ internal static class ContainerMutationChecks
             SHA256.HashData(header).CopyTo(header[12..]);
         }
         Reject(()=>RunSuper(corrupt));
+        var overlapping=SuperMetadataChecks.CreateImage();
+        foreach(int at in new[]{13312,15360})
+        {
+            var header=overlapping.AsSpan(at,256);
+            var tables=overlapping.AsSpan(at+256,212);
+            tables.Slice(76,112).CopyTo(tables[100..]);
+            tables.Slice(52,24).CopyTo(tables[76..]);
+            BinaryPrimitives.WriteUInt32LittleEndian(tables[44..],2);
+            BinaryPrimitives.WriteUInt32LittleEndian(header[44..],212);
+            BinaryPrimitives.WriteUInt32LittleEndian(header[96..],2);
+            BinaryPrimitives.WriteUInt32LittleEndian(header[104..],100);
+            BinaryPrimitives.WriteUInt32LittleEndian(header[116..],148);
+            SHA256.HashData(tables).CopyTo(header[48..]);
+            header.Slice(12,32).Clear();SHA256.HashData(header).CopyTo(header[12..]);
+        }
+        Reject(()=>RunSuper(overlapping));
         var payload=PayloadExtractionChecks.Fixture(0,raw[..4096],raw[..4096]);
         int manifest=(int)BinaryPrimitives.ReadUInt64BigEndian(payload.AsSpan(12));
         Mutate(payload,0,24+manifest,1803,"Payload inventory",bytes=>PayloadReader.Read(new MemoryStream(bytes)));
