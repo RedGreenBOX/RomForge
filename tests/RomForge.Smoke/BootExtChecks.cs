@@ -61,6 +61,17 @@ internal static class BootExtChecks
         using var data=new MemoryStream();fs.CopyRegularFile(3,data,3);Assert(data.ToArray().SequenceEqual("xyz"u8.ToArray()));
         Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),2));
         Reject<InvalidDataException>(()=>fs.ReadInode(17));
+        using(var counted=new CountingImageStream(ext))
+        {
+            var cached=new Ext4Reader(counted,cacheMetadata:true);
+            var first=cached.ReadInode(3);
+            int reads=counted.ReadCalls;
+            Assert(cached.ReadInode(3)==first&&counted.ReadCalls==reads);
+            cached.ReadInode(2);
+            Assert(counted.ReadCalls==reads+1); // group table was already verified
+            using var copied=new MemoryStream();cached.CopyRegularFile(3,copied,3);
+            Assert(copied.ToArray().SequenceEqual("xyz"u8.ToArray()));
+        }
         Reject<OperationCanceledException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3,new CancellationToken(true)));
         // Two contiguous blocks followed by a hole and a final partial block.
         var multi=(byte[])ext.Clone();
@@ -78,6 +89,6 @@ internal static class BootExtChecks
         using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
         U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("27 boot, DTBO and EXT checks passed");
+        Console.WriteLine("30 boot, DTBO and EXT checks passed");
     }
 }

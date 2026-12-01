@@ -17,8 +17,8 @@ public static class ImageWorkspace
     {
         if(maxBytes<0)throw new ArgumentOutOfRangeException(nameof(maxBytes));
         token.ThrowIfCancellationRequested();
-        var format=FileSystemInspector.Read(image).Format;
         var fs=new VirtualImageReader(image);
+        var format=fs.Format;
         destination=NewDestination(destination);
         string stage=destination+"."+Guid.NewGuid().ToString("N")+".partial";
         Directory.CreateDirectory(stage);

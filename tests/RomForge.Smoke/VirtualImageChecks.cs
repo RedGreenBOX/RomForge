@@ -35,11 +35,20 @@ internal static class VirtualImageChecks
         Check(fs.ReadLink(fs.Find("/link")!).SequenceEqual("abc"u8.ToArray()));
         Reject<NotSupportedException>(()=>fs.Find("/link/child"));
         Reject<ArgumentException>(()=>fs.Find("/../build.prop"));
+        using(var counted=new CountingImageStream(Erofs((byte)'b')))
+        {
+            var cached=new VirtualImageReader(counted);
+            Check(cached.Find("/build.prop")!=null);
+            int reads=counted.ReadCalls;
+            Check(cached.Find("/link")!=null&&cached.Find("/missing")==null&&counted.ReadCalls==reads);
+            Check(cached.ReadBuildProperties().Properties.Get("a")=="b");
+        }
         var a=fs.Inventory(100);
         Check(a.TraversalComplete&&a.Entries.Count==3&&a.Entries.Count(x=>x.Sha256!=null)==2);
         var zero=fs.Inventory(0);Check(zero.Entries.Count(x=>x.ContentStatus=="hash-budget")==2);
         var b=new VirtualImageReader(new MemoryStream(Erofs((byte)'c'))).Inventory(100);
         var diff=ImageTreeComparer.Compare(a,b,a);
+        Reject<OperationCanceledException>(()=>ImageTreeComparer.Compare(a,b,a,new CancellationToken(true)));
         Check(diff.Differences.Single(x=>x.Path=="/build.prop").Status=="content-difference");
         Check(ImageTreeComparer.Compare(zero,b,a).Differences.Single(x=>x.Path=="/build.prop").Status=="content-unknown");
         // 256-byte EXT inode with a fast symlink and one inline security xattr.
@@ -64,6 +73,6 @@ internal static class VirtualImageChecks
             Reject<InvalidDataException>(()=>FileSystemImage.OpenRead(source,maxSparseBytes:1024));
         }
         finally{dir.Delete(true);}
-        Console.WriteLine("19 virtual filesystem checks passed");
+        Console.WriteLine("23 virtual filesystem checks passed");
     }
 }

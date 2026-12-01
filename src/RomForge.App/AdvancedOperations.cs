@@ -67,7 +67,7 @@ internal static class AdvancedOperations
                 using(var a=FileSystemImage.OpenRead(PathValue("base"),token))
                 using(var d=FileSystemImage.OpenRead(PathValue("donor"),token))
                 using(var s=FileSystemImage.OpenRead(PathValue("stock"),token))
-                    return ImageTreeComparer.Compare(new VirtualImageReader(a).Inventory(Bytes(),token),new VirtualImageReader(d).Inventory(Bytes(),token),new VirtualImageReader(s).Inventory(Bytes(),token));
+                    return ImageTreeComparer.Compare(new VirtualImageReader(a).Inventory(Bytes(),token),new VirtualImageReader(d).Inventory(Bytes(),token),new VirtualImageReader(s).Inventory(Bytes(),token),token);
             case 38:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new Ext4Reader(f).ReadAllXattrs(checked((uint)Number("node")));
             case 39:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new ErofsFlatReader(f).ReadXattrs(Number("node"));
             case 40:using(var f=FileSystemImage.OpenRead(PathValue("source"),token))return new ErofsFlatReader(f).ReadLegacyClusters(Number("node"),token);

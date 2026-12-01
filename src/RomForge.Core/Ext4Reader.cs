@@ -8,7 +8,7 @@ public sealed record Ext4Xattr(byte NamespaceIndex,string NameHex,string ValueBa
 public sealed record Ext4XattrInventory(IReadOnlyList<Ext4Xattr> Inline,bool ExternalBlockPresent);
 public sealed record Ext4DirectoryEntry(string Name,uint InodeNumber,byte Type,Ext4Inode Inode);
 
-/// <summary>Restricted read-only EXT4 reader; legacy direct blocks and bounded extent trees.</summary>
+/// <summary>Restricted read-only EXT4 reader; legacy direct blocks and bounded extent trees. Optional metadata cache requires a stable source. Not thread-safe.</summary>
 public sealed class Ext4Reader
 {
     private readonly Stream image;
@@ -18,9 +18,13 @@ public sealed class Ext4Reader
     private readonly bool wide,hasType,metadataCsum;
     private readonly uint checksumSeed,blocksPerGroup;
     private readonly HashSet<uint> verifiedBitmapGroups=new();
-    public Ext4Reader(Stream image)
+    private readonly MetadataCache<uint,ulong>? groupCache;
+    private readonly MetadataCache<uint,byte[]>? inodeCache;
+    private static readonly UTF8Encoding StrictUtf8=new(false,true);
+    public Ext4Reader(Stream image,bool cacheMetadata=false):this(image,FileSystemInspector.Read(image),cacheMetadata){}
+    internal Ext4Reader(Stream image,FileSystemInfo inspected,bool cacheMetadata)
     {
-        this.image=image;info=FileSystemInspector.Read(image);
+        this.image=image;info=inspected;
         if(info.Format!="EXT")throw new InvalidDataException("Expected EXT.");
         // FILETYPE, EXTENTS, 64BIT, FLEX_BG, CSUM_SEED. Reject recovery, META_BG, encryption, inline data etc.
         if((info.IncompatibleFeatures&~0x22c2u)!=0||(info.ReadOnlyFeatures.GetValueOrDefault()&0x200)!=0)
@@ -50,11 +54,26 @@ public sealed class Ext4Reader
         if(inodeGroups>groups||descriptorStart>info.FileSystemBytes||
             groups>(info.FileSystemBytes-descriptorStart)/descSize)
             throw new InvalidDataException("EXT group descriptors outside filesystem or inconsistent inode count.");
+        if(cacheMetadata)
+        {
+            groupCache=new(1024);
+            inodeCache=new((int)Math.Min(4096u,4u*1024*1024/inodeSize));
+        }
     }
     private byte[] RawInode(uint number)
     {
         if(number==0||number>info.InodeCount)throw new InvalidDataException("Invalid inode number.");
+        if(inodeCache!=null&&inodeCache.TryGet(number,out var cached))return cached;
         uint group=(number-1)/perGroup,index=(number-1)%perGroup;
+        ulong tableOffset=InodeTableOffset(group);
+        byte[] data=new byte[inodeSize];ReadAt(image,checked(tableOffset+(ulong)index*inodeSize),data,info.FileSystemBytes);
+        if(metadataCsum)Ext4Checksums.VerifyInode(checksumSeed,number,data);
+        inodeCache?.Add(number,data);
+        return data;
+    }
+    private ulong InodeTableOffset(uint group)
+    {
+        if(groupCache!=null&&groupCache.TryGet(group,out ulong cached))return cached;
         byte[] desc=new byte[descSize];ReadAt(image,checked(descriptorStart+(ulong)group*descSize),desc,info.FileSystemBytes);
         if(metadataCsum)
         {
@@ -80,9 +99,8 @@ public sealed class Ext4Reader
         ulong tableOffset=table*info.BlockSize;
         if((ulong)perGroup*inodeSize>info.FileSystemBytes-tableOffset)
             throw new InvalidDataException("EXT inode table outside filesystem.");
-        byte[] data=new byte[inodeSize];ReadAt(image,checked(tableOffset+(ulong)index*inodeSize),data,info.FileSystemBytes);
-        if(metadataCsum)Ext4Checksums.VerifyInode(checksumSeed,number,data);
-        return data;
+        groupCache?.Add(group,tableOffset);
+        return tableOffset;
     }
     private static Ext4Inode Parse(uint n,byte[] b)
     {
@@ -233,6 +251,7 @@ public sealed class Ext4Reader
     }
     public byte[] ReadSymbolicLink(uint number,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         byte[] raw=RawInode(number);var inode=Parse(number,raw);
         if((inode.Mode&0xf000)!=0xa000||inode.Size==0||inode.Size>4096)
             throw new InvalidDataException("Invalid symbolic link.");
@@ -317,13 +336,22 @@ public sealed class Ext4Reader
     }
     public IReadOnlyList<Ext4DirectoryEntry> ListDirectory(uint number=2,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         byte[] raw=RawInode(number);var inode=Parse(number,raw);
         if((inode.Mode&0xf000)!=0x4000)throw new InvalidDataException("Not an EXT directory.");
         bool indexed=(inode.Flags&0x1000)!=0;
         if(indexed&&!hasType)throw new NotSupportedException("HTree without filetype feature unsupported.");
         if(inode.Size==0||inode.Size%info.BlockSize!=0)throw new InvalidDataException("Invalid directory size.");
-        using var data=new MemoryStream();Copy(inode,raw,data,64*1024*1024,token);
-        byte[] bytes=data.ToArray();var results=new List<Ext4DirectoryEntry>();var names=new HashSet<string>(StringComparer.Ordinal);
+        const int maxDirectory=64*1024*1024;
+        if(inode.Size>maxDirectory)throw new InvalidDataException("Directory scan limit exceeded.");
+        byte[] bytes=new byte[(int)inode.Size];
+        using(var data=new MemoryStream(bytes,true))
+        {
+            data.SetLength(0);
+            Copy(inode,raw,data,maxDirectory,token);
+            if(data.Length!=bytes.Length)throw new InvalidDataException("Directory length mismatch.");
+        }
+        var results=new List<Ext4DirectoryEntry>();var names=new HashSet<string>(StringComparer.Ordinal);
         if(indexed)ValidateDxRoot(bytes,number);
         if(metadataCsum)
         {
@@ -353,7 +381,7 @@ public sealed class Ext4Reader
             {
                 var nameBytes=bytes.AsSpan(pos+8,len);
                 if(len==0||nameBytes.Contains((byte)0)||nameBytes.Contains((byte)'/'))throw new InvalidDataException("Invalid EXT name.");
-                string name=new UTF8Encoding(false,true).GetString(nameBytes);
+                string name=StrictUtf8.GetString(nameBytes);
                 if(!names.Add(name))throw new InvalidDataException("Duplicate EXT name.");
                 if(name is not ("." or ".."))
                 {if(results.Count>=100000)throw new InvalidDataException("Directory limit exceeded.");results.Add(new(name,child,hasType?bytes[pos+7]:(byte)0,ReadInode(child)));}

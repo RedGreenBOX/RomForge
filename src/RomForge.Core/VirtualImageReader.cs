@@ -18,11 +18,17 @@ public sealed class VirtualImageReader
     private readonly ErofsFlatReader? erofs;
     private readonly Ext4Reader? ext;
     public VirtualNode Root {get;}
-    public VirtualImageReader(Stream stream)
+    public string Format {get;}
+    private readonly bool cacheMetadata;
+    private ulong cachedDirectory;
+    private IReadOnlyDictionary<string,VirtualNode>? cachedChildren;
+    // Caching is appropriate only for a stable, read-only image. Mutable callers can opt out.
+    public VirtualImageReader(Stream stream,bool cacheMetadata=true)
     {
-        var info=FileSystemInspector.Read(stream);
-        if(info.Format=="EROFS"){erofs=new(stream);Root=Node("",erofs.ReadInode(erofs.RootNid));}
-        else if(info.Format=="EXT"){ext=new(stream);Root=Node("",ext.ReadInode(2));}
+        this.cacheMetadata=cacheMetadata;
+        var info=FileSystemInspector.Read(stream);Format=info.Format;
+        if(info.Format=="EROFS"){erofs=new(stream,info,cacheMetadata);Root=Node("",erofs.ReadInode(erofs.RootNid));}
+        else if(info.Format=="EXT"){ext=new(stream,info,cacheMetadata);Root=Node("",ext.ReadInode(2));}
         else throw new NotSupportedException("Unsupported filesystem.");
         if(Root.Type!=0x4000)throw new InvalidDataException("Root is not a directory.");
     }
@@ -30,6 +36,7 @@ public sealed class VirtualImageReader
     private static VirtualNode Node(string name,Ext4Inode n)=>new(name,n.Number,n.Mode,n.Uid,n.Gid,n.Size);
     public IReadOnlyList<VirtualNode> List(VirtualNode dir,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         if(dir.Type!=0x4000)throw new InvalidDataException("Not a directory.");
         return erofs!=null?erofs.ListDirectory(dir.Id,token).Select(x=>Node(x.Name,x.Inode)).ToArray():
             ext!.ListDirectory(checked((uint)dir.Id),token).Select(x=>Node(x.Name,x.Inode)).ToArray();
@@ -47,7 +54,19 @@ public sealed class VirtualImageReader
         {
             token.ThrowIfCancellationRequested();
             if(current.Type!=0x4000)throw new NotSupportedException("Cannot follow links or non-directory path components.");
-            var child=List(current,token).SingleOrDefault(x=>x.Name.Equals(part,StringComparison.Ordinal));
+            VirtualNode? child;
+            if(cacheMetadata&&cachedChildren!=null&&cachedDirectory==current.Id)
+                child=cachedChildren.GetValueOrDefault(part);
+            else
+            {
+                var children=List(current,token);
+                if(cacheMetadata&&children.Count<=2048)
+                {
+                    cachedChildren=children.ToDictionary(n=>n.Name,StringComparer.Ordinal);cachedDirectory=current.Id;
+                    child=cachedChildren.GetValueOrDefault(part);
+                }
+                else child=children.SingleOrDefault(x=>x.Name.Equals(part,StringComparison.Ordinal));
+            }
             if(child==null)return null;current=child;
         }
         return current;
@@ -136,25 +155,27 @@ public sealed class VirtualImageReader
 }
 public static class ImageTreeComparer
 {
-    public static ThreeImageReport Compare(ImageTreeInventory b,ImageTreeInventory d,ImageTreeInventory s)
+    public static ThreeImageReport Compare(ImageTreeInventory b,ImageTreeInventory d,ImageTreeInventory s,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         var maps=new[]{b,d,s}.Select(t=>t.Entries.ToDictionary(x=>x.Path,StringComparer.Ordinal)).ToArray();
         bool complete=b.TraversalComplete&&d.TraversalComplete&&s.TraversalComplete;
         var paths=maps.SelectMany(x=>x.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var result=new List<ThreeImageDifference>();
         foreach(string path in paths)
         {
+            token.ThrowIfCancellationRequested();
             var a=maps[0].GetValueOrDefault(path);var x=maps[1].GetValueOrDefault(path);var y=maps[2].GetValueOrDefault(path);
             string status;
             if(a==null||x==null||y==null)status=complete?"presence-difference":"presence-uncertain";
             else
             {
-                var nodes=new[]{a,x,y};
-                if(nodes.Select(n=>(n.Node.Mode,n.Node.Uid,n.Node.Gid)).Distinct().Count()!=1)status="metadata-difference";
+                var metadata=(a.Node.Mode,a.Node.Uid,a.Node.Gid);
+                if(metadata!=(x.Node.Mode,x.Node.Uid,x.Node.Gid)||metadata!=(y.Node.Mode,y.Node.Uid,y.Node.Gid))status="metadata-difference";
                 else if(a.Node.Type==0x4000)status="directory-metadata-only";
-                else if(nodes.Select(n=>n.Node.Size).Distinct().Count()!=1)status="size-difference";
-                else if(nodes.Any(n=>n.Sha256==null))status="content-unknown";
-                else status=nodes.Select(n=>n.Sha256).Distinct().Count()==1?"observed-equal":"content-difference";
+                else if(a.Node.Size!=x.Node.Size||a.Node.Size!=y.Node.Size)status="size-difference";
+                else if(a.Sha256==null||x.Sha256==null||y.Sha256==null)status="content-unknown";
+                else status=a.Sha256==x.Sha256&&a.Sha256==y.Sha256?"observed-equal":"content-difference";
             }
             if(status!="observed-equal")result.Add(new(path,a,x,y,status));
         }

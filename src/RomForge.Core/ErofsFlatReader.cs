@@ -15,18 +15,22 @@ public sealed partial class ErofsFlatReader
     private readonly uint directoryBlock;
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
     public ulong RootNid=>info.RootNid!.Value;
-    public ErofsFlatReader(Stream image)
+    private readonly MetadataCache<ulong,ErofsInode>? inodeCache;
+    public ErofsFlatReader(Stream image,bool cacheMetadata=false):this(image,FileSystemInspector.Read(image),cacheMetadata){}
+    internal ErofsFlatReader(Stream image,FileSystemInfo inspected,bool cacheMetadata)
     {
-        this.image=image;info=FileSystemInspector.Read(image);
+        this.image=image;info=inspected;
         if(info.Format!="EROFS")throw new InvalidDataException("Expected EROFS.");
         if(info.ExtraDevices!=0||(info.IncompatibleFeatures&~0x7fu)!=0)
             throw new NotSupportedException("Multi-device, 48-bit, metabox or unknown EROFS features.");
         Span<byte> sb=stackalloc byte[128];ReadAt(image,1024,sb,info.FileSystemBytes);
         if(sb[90]!=0)throw new NotSupportedException("Separate directory block size is unsupported.");
         directoryBlock=info.BlockSize;
+        if(cacheMetadata)inodeCache=new(4096);
     }
     public ErofsInode ReadInode(ulong nid)
     {
+        if(inodeCache!=null&&inodeCache.TryGet(nid,out var cached))return cached;
         ulong start=(ulong)info.MetadataBlock!.Value*info.BlockSize;
         if(nid>(info.FileSystemBytes-start)/32)throw new InvalidDataException("Invalid inode NID.");
         ulong pos=start+nid*32;
@@ -34,9 +38,11 @@ public sealed partial class ErofsFlatReader
         ushort format=U16(b,0),mode=U16(b,4);
         if((format&~0x1f)!=0||((format>>1)&7)>4)throw new NotSupportedException("Unsupported inode format.");
         bool extended=(format&1)!=0;
-        if(extended)ReadAt(image,pos,b,info.FileSystemBytes);
-        return new(nid,mode,extended?U32(b,24):U16(b,24),extended?U32(b,28):U16(b,26),
+        if(extended)ReadAt(image,checked(pos+32),b[32..],info.FileSystemBytes);
+        var inode=new ErofsInode(nid,mode,extended?U32(b,24):U16(b,24),extended?U32(b,28):U16(b,26),
             extended?U64(b,8):U32(b,8),(format>>1)&7,U16(b,2),U32(b,16),pos,extended?64:32);
+        inodeCache?.Add(nid,inode);
+        return inode;
     }
     public void CopyRegularFile(ulong nid,Stream output,long maxBytes,CancellationToken token=default)
     {
@@ -67,6 +73,7 @@ public sealed partial class ErofsFlatReader
     }
     public IReadOnlyList<ErofsDirectoryEntry> ListDirectory(ulong nid,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         var inode=ReadInode(nid);
         if((inode.Mode&0xf000)!=0x4000)throw new InvalidDataException("Not a directory inode.");
         if(inode.Size>64*1024*1024)throw new InvalidDataException("Directory scan limit exceeded.");
