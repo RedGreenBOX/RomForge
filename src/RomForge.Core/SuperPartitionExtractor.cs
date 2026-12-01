@@ -4,7 +4,7 @@ namespace RomForge.Core;
 public static class SuperPartitionExtractor
 {
     private const int SectorSize = 512;
-    private const int BufferSize = 1024 * 1024;
+    private const int BufferSize = BinaryImageIO.TransferBufferSize;
 
     public static async Task CopyAsync(Stream image, SuperPartition partition, Stream output,
         CancellationToken token = default)
@@ -48,20 +48,11 @@ public static class SuperPartitionExtractor
         {
             var bytes = extent.Sectors * SectorSize;
             if (extent.Type == 0)
-                image.Position = (long)(extent.TargetSector * SectorSize);
-            else
-                buffer.AsSpan(0,BufferSize).Clear();
-
-            while (bytes > 0)
             {
-                token.ThrowIfCancellationRequested();
-                var count = (int)Math.Min((ulong)BufferSize, bytes);
-                var chunk = buffer.AsMemory(0, count);
-                if (extent.Type == 0)
-                    await image.ReadExactlyAsync(chunk, token);
-                await output.WriteAsync(chunk, token);
-                bytes -= (ulong)count;
+                image.Position = (long)(extent.TargetSector * SectorSize);
+                await BinaryImageIO.CopyExactlyAsync(image,output,bytes,buffer.AsMemory(0,BufferSize),token);
             }
+            else await BinaryImageIO.WriteZerosAsync(output,bytes,buffer.AsMemory(0,BufferSize),token);
         }
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }

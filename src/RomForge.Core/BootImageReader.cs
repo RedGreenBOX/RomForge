@@ -76,11 +76,11 @@ public static class BootImageReader
         token.ThrowIfCancellationRequested();
         image.Position=section.Offset;long left=section.Size;
         if(left==0)return;
-        int size=(int)Math.Min(left,1024*1024);
+        int size=(int)Math.Min(left,BinaryImageIO.TransferBufferSize);
         byte[] buffer=ArrayPool<byte>.Shared.Rent(size);
         try
         {
-            while(left>0){token.ThrowIfCancellationRequested();int n=(int)Math.Min(left,size);image.ReadExactly(buffer.AsSpan(0,n));output.Write(buffer,0,n);left-=n;}
+            BinaryImageIO.CopyExactly(image,output,(ulong)left,buffer.AsSpan(0,size),token);
         }
         finally{ArrayPool<byte>.Shared.Return(buffer);}
     }

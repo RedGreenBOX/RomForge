@@ -116,8 +116,7 @@ public static class AvbInspector
     }
     private static void At(Stream s,ulong pos,Span<byte> output,ulong limit)
     {
-        if(pos>limit||(ulong)output.Length>limit-pos)throw new InvalidDataException("AVB read outside image.");
-        s.Position=(long)pos;s.ReadExactly(output);
+        BinaryImageIO.ReadAt(s,pos,output,limit,"AVB read outside image.");
     }
     private static uint U32(ReadOnlySpan<byte> b,int p)=>BinaryPrimitives.ReadUInt32BigEndian(b[p..]);
     private static ulong U64(ReadOnlySpan<byte> b,int p)=>BinaryPrimitives.ReadUInt64BigEndian(b[p..]);

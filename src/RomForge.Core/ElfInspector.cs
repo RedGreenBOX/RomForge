@@ -4,7 +4,8 @@ namespace RomForge.Core;
 public sealed record ElfInfo(int Bits,ushort Machine,string? Soname,IReadOnlyList<string> Needed);
 public static class ElfInspector
 {
-    private sealed record Segment(uint Type,ulong Offset,ulong Address,ulong Size);
+    private readonly record struct Segment(uint Type,ulong Offset,ulong Address,ulong Size);
+    private static readonly UTF8Encoding StrictUtf8=new(false,true);
     private static uint U32(ReadOnlySpan<byte> b,int p)=>BinaryPrimitives.ReadUInt32LittleEndian(b[p..]);
     private static ushort U16(ReadOnlySpan<byte> b,int p)=>BinaryPrimitives.ReadUInt16LittleEndian(b[p..]);
     private static ulong U64(ReadOnlySpan<byte> b,int p)=>BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
@@ -19,10 +20,11 @@ public static class ElfInspector
         ulong ph=wide?U64(h,32):U32(h,28),length=(ulong)input.Length;
         if(count==65535||count>4096||(count!=0&&entrySize!=(wide?56:32))||ph>length||(ulong)count*entrySize>length-ph)
             throw new InvalidDataException("Invalid ELF program header table.");
-        var segments=new List<Segment>();
+        var segments=new List<Segment>(count);
+        Span<byte> b=stackalloc byte[56];
         for(int i=0;i<count;i++)
         {
-            byte[] b=new byte[entrySize];input.Position=(long)(ph+(ulong)i*entrySize);input.ReadExactly(b);
+            BinaryImageIO.ReadAt(input,ph+(ulong)i*entrySize,b[..entrySize],length,"ELF program header outside image.");
             var s=new Segment(U32(b,0),wide?U64(b,8):U32(b,4),wide?U64(b,16):U32(b,8),wide?U64(b,32):U32(b,16));
             if(s.Offset>length||s.Size>length-s.Offset)throw new InvalidDataException("ELF segment out of bounds.");
             segments.Add(s);
@@ -51,7 +53,7 @@ public static class ElfInspector
             if(n>=(ulong)table.Length)throw new InvalidDataException("Invalid ELF string offset.");
             int end=Array.IndexOf(table,(byte)0,(int)n);
             if(end<0||end-(int)n>4096||end==(int)n)throw new InvalidDataException("Invalid ELF dynamic string.");
-            return new UTF8Encoding(false,true).GetString(table,(int)n,end-(int)n);
+            return StrictUtf8.GetString(table,(int)n,end-(int)n);
         }
         return new(wide?64:32,machine,soname.HasValue?Get(soname.Value):null,needed.Select(Get).ToArray());
     }

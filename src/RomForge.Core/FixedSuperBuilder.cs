@@ -78,7 +78,7 @@ public static class FixedSuperBuilder
         bool created=false;
         try
         {
-            byte[] buffer=new byte[1024*1024];
+            byte[] buffer=new byte[BinaryImageIO.TransferBufferSize];
             var results=new List<SuperReplacementResult>();
             string outputHash;
             await using(var staging=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.Asynchronous))
@@ -86,13 +86,8 @@ public static class FixedSuperBuilder
                 created=true;
                 using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
                 {
-                    input.Position=0;long remaining=length;
-                    while(remaining>0)
-                    {
-                        token.ThrowIfCancellationRequested();int n=(int)Math.Min(remaining,buffer.Length);
-                        await input.ReadExactlyAsync(buffer.AsMemory(0,n),token);
-                        hash.AppendData(buffer,0,n);await staging.WriteAsync(buffer.AsMemory(0,n),token);remaining-=n;
-                    }
+                    input.Position=0;
+                    await BinaryImageIO.CopyExactlyAsync(input,staging,(ulong)length,buffer,token,hash);
                     if(input.Length!=length||!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(),expectedSource))
                         throw new InvalidDataException("Source super SHA-256 mismatch.");
                 }
@@ -109,13 +104,7 @@ public static class FixedSuperBuilder
                     foreach(var e in job.Partition.Extents)
                     {
                         staging.Position=checked((long)(e.TargetSector*512));
-                        ulong remaining=e.Sectors*512;
-                        while(remaining>0)
-                        {
-                            token.ThrowIfCancellationRequested();int n=(int)Math.Min(remaining,(ulong)buffer.Length);
-                            await replacement.ReadExactlyAsync(buffer.AsMemory(0,n),token);
-                            h.AppendData(buffer,0,n);await staging.WriteAsync(buffer.AsMemory(0,n),token);remaining-=(uint)n;
-                        }
+                        await BinaryImageIO.CopyExactlyAsync(replacement,staging,e.Sectors*512,buffer,token,h);
                     }
                     if((ulong)replacement.Length!=job.Partition.SizeBytes||!CryptographicOperations.FixedTimeEquals(h.GetHashAndReset(),job.Hash))
                         throw new InvalidDataException("Replacement SHA-256 mismatch.");

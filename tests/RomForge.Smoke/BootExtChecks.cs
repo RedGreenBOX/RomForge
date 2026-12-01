@@ -20,6 +20,17 @@ internal static class BootExtChecks
         Assert(bi.Version==4&&bi.Sections.Count==2&&bi.Sections[1].Offset==8192);
         using var outp=new MemoryStream();BootImageReader.CopySection(new MemoryStream(boot),bi.Sections[0],outp,3);
         Assert(outp.ToArray().SequenceEqual("abc"u8.ToArray()));
+        // Exercise the common transfer loop over multiple chunks and short reads.
+        byte[] large=new byte[2*1024*1024+31];new Random(66).NextBytes(large);
+        using(var shortInput=new ShortReadStream(large))
+        using(var copied=new MemoryStream())
+        {
+            BootImageReader.CopySection(shortInput,new("large",7,large.Length-12),copied,large.Length);
+            Assert(copied.ToArray().SequenceEqual(large.AsSpan(7,large.Length-12).ToArray()));
+            Assert(shortInput.Position==large.Length-5);
+            Reject<OperationCanceledException>(()=>BootImageReader.CopySection(shortInput,new("empty",0,0),copied,0,new CancellationToken(true)));
+            Reject<InvalidDataException>(()=>BootImageReader.CopySection(shortInput,new("bad",long.MaxValue,1),copied,1));
+        }
         var temp=Directory.CreateTempSubdirectory("romforge-boot-extract-");
         try
         {

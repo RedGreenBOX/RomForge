@@ -78,7 +78,7 @@ public static class ResizedSuperBuilder
                     staging.Position=12288L+(long)i*geo.MetadataMaxSize;
                     await staging.WriteAsync(metadata,token);
                 }
-                byte[] buf=new byte[1024*1024];
+                byte[] buf=new byte[BinaryImageIO.TransferBufferSize];
                 foreach(var p in allocation.Metadata.Partitions)
                 {
                     token.ThrowIfCancellationRequested();
@@ -91,13 +91,7 @@ public static class ResizedSuperBuilder
                         {
                             await using var f=File.OpenRead(replacement.RawImage);
                             if((ulong)f.Length!=p.SizeBytes)throw new InvalidDataException("Replacement changed size.");
-                            ulong left=p.SizeBytes;
-                            while(left>0)
-                            {
-                                token.ThrowIfCancellationRequested();int n=(int)Math.Min(left,(ulong)buf.Length);
-                                await f.ReadExactlyAsync(buf.AsMemory(0,n),token);
-                                await sink.WriteAsync(buf.AsMemory(0,n),token);left-=(uint)n;
-                            }
+                            await BinaryImageIO.CopyExactlyAsync(f,sink,p.SizeBytes,buf,token);
                             if(f.ReadByte()!=-1)throw new InvalidDataException("Replacement grew.");
                         }
                         else await SuperPartitionExtractor.CopyAsync(input,previous[p.Name],sink,token);

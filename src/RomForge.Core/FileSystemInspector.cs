@@ -55,9 +55,7 @@ public static class FileSystemInspector
     }
     internal static void ReadAt(Stream image,ulong offset,Span<byte> buffer,ulong limit)
     {
-        if(offset>limit||(ulong)buffer.Length>limit-offset||offset>long.MaxValue)
-            throw new InvalidDataException("Filesystem range outside image.");
-        image.Position=(long)offset;image.ReadExactly(buffer);
+        BinaryImageIO.ReadAt(image,offset,buffer,limit,"Filesystem range outside image.");
     }
     internal static ushort U16(ReadOnlySpan<byte> b,int i)=>BinaryPrimitives.ReadUInt16LittleEndian(b[i..]);
     internal static uint U32(ReadOnlySpan<byte> b,int i)=>BinaryPrimitives.ReadUInt32LittleEndian(b[i..]);
