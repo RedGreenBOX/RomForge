@@ -54,13 +54,19 @@ public static class ImageBrowser
         string stage=Path.Combine(parent,".romforge-file-"+Guid.NewGuid().ToString("N"));bool created=false;
         try
         {
-            using(var dest=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using var hash=SHA256.Create();
+            using(var dest=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536))
             {
-                created=true;fs.CopyFile(node,dest,maxBytes,token);
+                created=true;
+                using(var sink=new CryptoStream(dest,hash,CryptoStreamMode.Write,leaveOpen:true))
+                {
+                    fs.CopyFile(node,sink,maxBytes,token);
+                    sink.FlushFinalBlock();
+                }
                 if((ulong)dest.Length!=node.Size)throw new InvalidDataException("File length mismatch.");
                 dest.Flush(true);
             }
-            string sha=PipelinePaths.Hash(stage,token);
+            string sha=Convert.ToHexStringLower(hash.Hash!);
             token.ThrowIfCancellationRequested();File.Move(stage,output,false);created=false;
             return new(output,(long)node.Size,sha);
         }

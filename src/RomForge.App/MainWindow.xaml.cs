@@ -11,6 +11,8 @@ public sealed partial class MainWindow : Window
     private CancellationTokenSource? running;
     private bool closed,picking;
     private string? fullReport;
+    private static readonly JsonSerializerOptions ReportJson=new(JsonSerializerDefaults.Web){WriteIndented=true};
+    private sealed record PreparedReport(string Full,string Preview,string[] Summary);
     private int previousOperation=-1;
     private bool updatingOperations;
     private readonly Dictionary<string,TextBox> extraFields=new(StringComparer.Ordinal);
@@ -415,22 +417,27 @@ public sealed partial class MainWindow : Window
         try
         {
             // No native filesystem work on the UI thread; cancellation is cooperative.
-            string result=await Task.Run(async()=>
+            PreparedReport result=await Task.Run(async()=>
             {
                 object value=kind>=32?await AdvancedOperations.ExecuteAsync(kind,fields,cts.Token):await Operations.ExecuteAsync(request,cts.Token);
-                return JsonSerializer.Serialize(value,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
+                cts.Token.ThrowIfCancellationRequested();
+                string json=JsonSerializer.Serialize(value,ReportJson);
+                cts.Token.ThrowIfCancellationRequested();
+                using var document=JsonDocument.Parse(json);
+                var root=document.RootElement;
+                string[] summary=root.ValueKind==JsonValueKind.Object?root.EnumerateObject().Take(32).Select(p=>p.Name+": "+Describe(p.Value)).ToArray():new[]{Describe(root)};
+                const int limit=128*1024;
+                string preview=json.Length<=limit?json:json[..limit]+"\n… (предпросмотр ограничен)";
+                return new PreparedReport(json,preview,summary);
             },cts.Token);
             if(!closed)
             {
-                fullReport=result;
-                using var document=JsonDocument.Parse(result);
-                var root=document.RootElement;
-                foreach(string summary in root.ValueKind==JsonValueKind.Object?root.EnumerateObject().Take(32).Select(p=>p.Name+": "+Describe(p.Value)).ToArray():new[]{Describe(root)})
+                fullReport=result.Full;
+                foreach(string summary in result.Summary)
                     SummaryList.Children.Add(new TextBlock{Text=summary,TextWrapping=TextWrapping.Wrap});
                 ResultMessage.Text="Обработка завершена. Полный отчёт доступен для сохранения.";
                 TechnicalDetails.Visibility=Visibility.Visible;
-                const int previewLimit=512*1024;
-                Report.Text=result.Length<=previewLimit?result:result[..previewLimit]+"\n… (предпросмотр ограничен)";
+                Report.Text=result.Preview;
                 Status.Text="Операция завершена. Образ не разрешён к прошивке.";
             }
         }
@@ -448,6 +455,11 @@ public sealed partial class MainWindow : Window
         if(value.ValueKind==JsonValueKind.Object)return $"Полей: {value.EnumerateObject().Count()}";
         if(value.ValueKind==JsonValueKind.True)return "Да";
         if(value.ValueKind==JsonValueKind.False)return "Нет";
-        string text=value.ToString();return text.Length<=240?text:text[..240]+"…";
+        if(value.ValueKind==JsonValueKind.String)
+        {
+            string text=value.GetString()??"";
+            return text.Length<=240?text:text[..240]+"…";
+        }
+        return value.ToString();
     }
 }

@@ -25,6 +25,13 @@ internal static class VirtualImageChecks
         var fs=new VirtualImageReader(new MemoryStream(Erofs((byte)'b')));
         Check(fs.Find("/build.prop")?.Type==0x8000&&fs.Find("/missing")==null);
         Check(fs.ReadBuildProperties().Properties.Get("a")=="b");
+        Reject<OperationCanceledException>(()=>fs.Find("/",new CancellationToken(true)));
+        Reject<ArgumentNullException>(()=>fs.Find(null!));
+        byte[] withSystem=Erofs((byte)'b');
+        // Replace the link name with a five-character system entry (regular symlink).
+        W32(withSystem,4104,40);
+        "system"u8.CopyTo(withSystem.AsSpan(8226));
+        Check(new VirtualImageReader(new MemoryStream(withSystem)).ReadBuildProperties().Properties.Get("a")=="b");
         Check(fs.ReadLink(fs.Find("/link")!).SequenceEqual("abc"u8.ToArray()));
         Reject<NotSupportedException>(()=>fs.Find("/link/child"));
         Reject<ArgumentException>(()=>fs.Find("/../build.prop"));
@@ -45,6 +52,6 @@ internal static class VirtualImageChecks
         Check(reader.ReadSymbolicLink(2).SequenceEqual("abc"u8.ToArray()));
         var xattr=reader.ReadInlineXattrs(2);Check(xattr.Inline.Single().NamespaceIndex==6&&xattr.Inline.Single().ValueBase64=="dGVzdA=="&&!xattr.ExternalBlockPresent);
         W16(ext,origin+2,4);Reject<InvalidDataException>(()=>reader.ReadInlineXattrs(2));
-        Console.WriteLine("12 virtual filesystem checks passed");
+        Console.WriteLine("15 virtual filesystem checks passed");
     }
 }

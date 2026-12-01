@@ -8,6 +8,37 @@ public static partial class SparseConverter
         uint c=(uint)i; for(int j=0;j<8;j++) c=(c&1)!=0 ? 0xedb88320u^(c>>1) : c>>1; return c;
     }).ToArray();
 
+    private static readonly uint[][] Slices=CreateSlices();
+    private static uint[][] CreateSlices()
+    {
+        var slices=new uint[8][];
+        slices[0]=Table;
+        for(int i=1;i<slices.Length;i++)
+        {
+            slices[i]=new uint[256];
+            for(int j=0;j<256;j++)
+            {
+                uint value=slices[i-1][j];
+                slices[i][j]=(value>>8)^Table[value&255];
+            }
+        }
+        return slices;
+    }
+    private static uint UpdateCrc(uint crc,ReadOnlySpan<byte> data)
+    {
+        var t=Slices;
+        while(data.Length>=8)
+        {
+            uint a=BinaryPrimitives.ReadUInt32LittleEndian(data)^crc;
+            uint b=BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+            crc=t[7][a&255]^t[6][(a>>8)&255]^t[5][(a>>16)&255]^t[4][a>>24]
+                ^t[3][b&255]^t[2][(b>>8)&255]^t[1][(b>>16)&255]^t[0][b>>24];
+            data=data[8..];
+        }
+        foreach(byte value in data)crc=Table[(crc^value)&255]^(crc>>8);
+        return crc;
+    }
+
     // Output must be a new empty staging stream. Callers must discard it on any error.
     public static SparseResult Expand(Stream input, Stream output, long maxOutputBytes, CancellationToken token=default)
     {
@@ -38,7 +69,8 @@ public static partial class SparseConverter
                 case 0xcac2 when data==4:
                     input.ReadExactly(word);
                     int fillBytes=(int)Math.Min((ulong)buffer.Length,bytes);
-                    for(int j=0;j<fillBytes;j+=4) word.CopyTo(buffer,j);
+                    uint fill=BitConverter.ToUInt32(word);
+                    System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(buffer.AsSpan(0,fillBytes)).Fill(fill);
                     break;
                 case 0xcac3 when data==0: buffer.AsSpan(0,(int)Math.Min((ulong)buffer.Length,bytes)).Clear(); break;
                 case 0xcac4 when n==0 && data==4:
@@ -54,7 +86,7 @@ public static partial class SparseConverter
                 int take=(int)Math.Min((ulong)buffer.Length,remaining);
                 if(type==0xcac1) input.ReadExactly(buffer.AsSpan(0,take));
                 output.Write(buffer,0,take);
-                for(int j=0;j<take;j++) crc=Table[(crc^buffer[j])&255]^(crc>>8);
+                crc=UpdateCrc(crc,buffer.AsSpan(0,take));
                 remaining-=(uint)take; written+=(uint)take;
             }
         }

@@ -6,8 +6,9 @@ public sealed record WorkspaceRoundtripReport(int PathsCompared,int DifferenceCo
 /// <summary>Compare observed ledger data, without inferring missing information.</summary>
 public static class WorkspaceRoundtrip
 {
-    public static WorkspaceRoundtripReport Compare(WorkspaceManifest before,WorkspaceManifest after)
+    public static WorkspaceRoundtripReport Compare(WorkspaceManifest before,WorkspaceManifest after,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         var b=before.Entries.ToDictionary(e=>e.Path,StringComparer.Ordinal);
         var a=after.Entries.ToDictionary(e=>e.Path,StringComparer.Ordinal);
         var paths=b.Keys.Concat(a.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -22,6 +23,7 @@ public static class WorkspaceRoundtrip
         var bLinks=LinkRepresentatives(before);var aLinks=LinkRepresentatives(after);
         foreach(string path in paths)
         {
+            token.ThrowIfCancellationRequested();
             if(!b.TryGetValue(path,out var x)||!a.TryGetValue(path,out var y))
             {Add(path,"presence",before.TraversalComplete&&after.TraversalComplete);continue;}
             if(x.Node.Mode!=y.Node.Mode)Add(path,"mode",true);

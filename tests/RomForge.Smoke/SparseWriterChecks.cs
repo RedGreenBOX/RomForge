@@ -32,6 +32,30 @@ internal static class SparseWriterChecks
         Reject<OperationCanceledException>(()=>SparseConverter.Encode(new MemoryStream(raw),new MemoryStream(),token:new CancellationToken(true)));
         using var tiny=new MemoryStream();SparseConverter.Encode(new MemoryStream(bytes),tiny,4);tiny.Position=0;
         using var restored=new MemoryStream();SparseConverter.Expand(tiny,restored,bytes.Length);Assert(restored.ToArray().SequenceEqual(bytes));
+        // Independent bitwise CRC reference, including known IEEE test vector and 4-byte tails.
+        static uint ReferenceCrc(byte[] source)
+        {
+            uint crc=uint.MaxValue;
+            foreach(byte value in source)
+            {
+                crc^=value;
+                for(int bit=0;bit<8;bit++)crc=(crc&1)!=0?(crc>>1)^0xedb88320u:crc>>1;
+            }
+            return ~crc;
+        }
+        Assert(ReferenceCrc("123456789"u8.ToArray())==0xcbf43926u);
+        var random=new Random(42);
+        foreach(int size in new[]{4,12,4096,65536})
+        {
+            byte[] sample=new byte[size*3];random.NextBytes(sample);
+            Array.Clear(sample,size,size);
+            using var packed=new MemoryStream();
+            var written=SparseConverter.Encode(new MemoryStream(sample),packed,size);
+            Assert(written.Crc32==ReferenceCrc(sample));
+            packed.Position=0;using var unpacked=new MemoryStream();
+            var read=SparseConverter.Expand(packed,unpacked,sample.Length);
+            Assert(read.Crc32==written.Crc32&&unpacked.ToArray().SequenceEqual(sample));
+        }
         string dir=Path.Combine(Path.GetTempPath(),"romforge-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try
         {
@@ -44,6 +68,6 @@ internal static class SparseWriterChecks
             Assert(!File.Exists(bad)&&!Directory.EnumerateFiles(dir,"*.partial").Any());
         }
         finally{Directory.Delete(dir,true);}
-        Console.WriteLine("15 sparse writer checks passed");
+        Console.WriteLine("24 sparse writer checks passed");
     }
 }

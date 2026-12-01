@@ -48,15 +48,16 @@ public static class ImageWorkspace
                         string path=Path.Combine(blobs,id);
                         try
                         {
-                            using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                                fs.CopyFile(entry.Node,output,(long)entry.Node.Size,token);
-                            using var input=File.OpenRead(path);
-                            if((ulong)input.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
-                            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                            byte[] buffer=new byte[65536];int n;
-                            while((n=input.Read(buffer))!=0){token.ThrowIfCancellationRequested();hash.AppendData(buffer,0,n);}
-                            sha=Convert.ToHexStringLower(hash.GetHashAndReset());blob=id;
-                            total+=input.Length;status="exported";
+                            using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536);
+                            using var hash=SHA256.Create();
+                            using(var sink=new CryptoStream(output,hash,CryptoStreamMode.Write,leaveOpen:true))
+                            {
+                                fs.CopyFile(entry.Node,sink,(long)entry.Node.Size,token);
+                                sink.FlushFinalBlock();
+                            }
+                            if((ulong)output.Length!=entry.Node.Size)throw new InvalidDataException("Blob length mismatch.");
+                            sha=Convert.ToHexStringLower(hash.Hash!);blob=id;
+                            total+=output.Length;status="exported";
                         }
                         catch(NotSupportedException){File.Delete(path);status="unsupported";}
                     }
@@ -67,6 +68,7 @@ public static class ImageWorkspace
                     else try
                     {
                         byte[] data=fs.ReadLink(entry.Node,token);
+                        if((ulong)data.Length!=entry.Node.Size)throw new InvalidDataException("Symbolic link length mismatch.");
                         link=Convert.ToBase64String(data);sha=Convert.ToHexStringLower(SHA256.HashData(data));
                         total+=data.Length;status="link-recorded";
                     }

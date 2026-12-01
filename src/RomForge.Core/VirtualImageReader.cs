@@ -36,6 +36,8 @@ public sealed class VirtualImageReader
     }
     public VirtualNode? Find(string path,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(path);
         if(path=="/")return Root;
         if(path.Length>4096||!path.StartsWith('/')||path.Contains('\0'))throw new ArgumentException("Invalid virtual path.");
         string[] parts=path[1..].Split('/');
@@ -70,11 +72,18 @@ public sealed class VirtualImageReader
     }
     public ImagePropertyEvidence ReadBuildProperties(CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();
         var found=new List<(string Path,VirtualNode Node)>();
         foreach(string path in new[]{"/build.prop","/system/build.prop"})
         {
+            // A non-directory system entry must never be followed, but must not hide a valid root build.prop.
+            if(path=="/system/build.prop")
+            {
+                var system=Find("/system",token);
+                if(system==null||system.Type!=0x4000)continue;
+            }
             var n=Find(path,token);
-            if(n!=null)found.Add((path,n));
+            if(n!=null&&n.Type==0x8000)found.Add((path,n));
         }
         if(found.Count==0)throw new FileNotFoundException("No build.prop in expected system paths.");
         if(found.Count!=1)throw new InvalidDataException("Multiple build.prop candidates; select explicitly.");

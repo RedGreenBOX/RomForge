@@ -56,7 +56,7 @@ internal static class Operations
                 return PayloadReader.ExtractFile(source,Output(),r.Recipe,Budget(),token);
             case 19:
                 if(string.IsNullOrWhiteSpace(r.Destination))throw new ArgumentException("Укажите вторую рабочую область.");
-                return WorkspaceRoundtrip.Compare(ImageWorkspace.ReadManifest(source),ImageWorkspace.ReadManifest(Path.GetFullPath(r.Destination)));
+                return WorkspaceRoundtrip.Compare(ImageWorkspace.ReadManifest(source),ImageWorkspace.ReadManifest(Path.GetFullPath(r.Destination)),token);
             case 20:return RamdiskEngine.Inspect(source,256*1024*1024,token);
             case 21:return await ResizedSuperBuilder.BuildAsync(source,Output(),SuperBuildRecipe.ReadFile(Recipe()),token);
             case 22:using(var f=File.OpenText(source))return FstabReader.Read(f);

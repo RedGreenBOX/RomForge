@@ -52,7 +52,7 @@ public static partial class SparseConverter
             bool isFill=true;
             for(int j=4;j<blockSize;j+=4)
                 if(BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(j))!=word){isFill=false;break;}
-            foreach(byte b in block) crc=Table[(crc^b)&255]^(crc>>8);
+            crc=UpdateCrc(crc,block);
             if(runBlocks!=0&&(isFill!=fill||(isFill&&word!=fillWord)||
                 (!isFill&&runBlocks>=(uint)(run.Length/blockSize)))) FlushRun();
             if(runBlocks==0){fill=isFill;fillWord=word;}
