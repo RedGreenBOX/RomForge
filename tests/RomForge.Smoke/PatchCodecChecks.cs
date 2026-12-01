@@ -37,6 +37,16 @@ internal static class PatchCodecChecks
             Array.Fill(random,(byte)0x41);
             Check(Lz4BlockDecoder.Decode(Lz4BlockEncoder.Encode(random),size).SequenceEqual(random));
         }
+        // Mismatches around the chunked prefix-comparison boundaries.
+        foreach(int offset in new[]{4095,4096,4097,8191,8192,8193})
+        {
+            byte[] pattern=new byte[32768];Array.Fill(pattern,(byte)0x41);pattern[offset]=0x42;
+            byte[] packed=Lz4BlockEncoder.Encode(pattern);
+            Check(Lz4BlockDecoder.Decode(packed,pattern.Length).SequenceEqual(pattern));
+            Check(packed.SequenceEqual(Lz4BlockEncoder.Encode(pattern)));
+        }
+        byte[] longLiteral=new byte[1024*1024+15];rng.NextBytes(longLiteral);
+        Check(Lz4BlockDecoder.Decode(Lz4BlockEncoder.Encode(longLiteral),longLiteral.Length).SequenceEqual(longLiteral));
         using var canceledFrame=new MemoryStream();
         Reject<OperationCanceledException>(()=>Lz4LegacyFrame.Encode([1],canceledFrame,new CancellationToken(true)));
         Check(canceledFrame.Length==0);
@@ -70,6 +80,6 @@ internal static class PatchCodecChecks
         var fs=new Ext4Reader(new MemoryStream(ext));
         Check(fs.ReadAllXattrs(2).Single().ValueBase64=="dGVzdA==");
         W16(ext,entry+2,32);Reject<InvalidDataException>(()=>fs.ReadAllXattrs(2));
-        Console.WriteLine("44 patch, codec and external xattr checks passed");
+        Console.WriteLine("57 patch, codec and external xattr checks passed");
     }
 }

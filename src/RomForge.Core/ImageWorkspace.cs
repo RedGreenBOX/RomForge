@@ -130,15 +130,30 @@ public static class ImageWorkspace
         if(m.SchemaVersion!=1||m.Format is not ("EXT" or "EROFS")||m.Entries==null||m.Entries.Count is <1 or >100000||m.ContentBytes<0)
             throw new InvalidDataException("Invalid workspace manifest.");
         var paths=new HashSet<string>(StringComparer.Ordinal);
+        bool hasRoot=false;
         foreach(var e in m.Entries)
         {
-            if(e==null||e.Node==null||string.IsNullOrEmpty(e.Path)||e.Path.Length>4096||!e.Path.StartsWith('/')||
-                e.Path.Contains('\0')||!paths.Add(e.Path)||
-                (e.Path!="/"&&e.Path[1..].Split('/').Any(p=>p.Length==0||p is "." or "..")))
+            if(e==null||e.Node==null||!ValidLedgerPath(e.Path)||!paths.Add(e.Path))
                 throw new InvalidDataException("Invalid or duplicate manifest entry.");
+            if(e.Path=="/"&&e.Node.Type==0x4000)hasRoot=true;
         }
-        if(!m.Entries.Any(e=>e.Path=="/"&&e.Node.Type==0x4000))throw new InvalidDataException("Missing workspace root.");
+        if(!hasRoot)throw new InvalidDataException("Missing workspace root.");
         return m;
+    }
+    // Preserve virtual Linux names without allocating substrings for every component.
+    private static bool ValidLedgerPath(string? path)
+    {
+        if(string.IsNullOrEmpty(path)||path.Length>4096||path[0]!='/'||path.Contains('\0'))return false;
+        if(path.Length==1)return true;
+        ReadOnlySpan<char> remaining=path.AsSpan(1);
+        while(true)
+        {
+            int slash=remaining.IndexOf('/');
+            var part=slash<0?remaining:remaining[..slash];
+            if(part.IsEmpty||part.SequenceEqual(".".AsSpan())||part.SequenceEqual("..".AsSpan()))return false;
+            if(slash<0)return true;
+            remaining=remaining[(slash+1)..];
+        }
     }
 
     // Only regular files and directories can be materialized in this first iteration.

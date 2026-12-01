@@ -75,6 +75,15 @@ internal static class VirtualImageChecks
                 string workspace=Path.Combine(dir.FullName,"workspace");
                 var saved=ImageWorkspace.Export(image,workspace,100);
                 var observed=ImageWorkspace.Observe(image,100);
+                string manifestPath=Path.Combine(workspace,"workspace.json");
+                string original=File.ReadAllText(manifestPath);
+                foreach(string invalid in new[]{"/a//b","/a/","/./b","/a/../b","//"})
+                {
+                    File.WriteAllText(manifestPath,original.Replace("\"/build.prop\"","\""+invalid+"\""));
+                    Reject<InvalidDataException>(()=>ImageWorkspace.ReadManifest(workspace));
+                }
+                File.WriteAllText(manifestPath,original);
+                Check(ImageWorkspace.ReadManifest(workspace).Entries.Count==saved.Entries.Count);
                 var match=WorkspaceRoundtrip.Compare(saved,observed);
                 Check(match.ObservedMatch&&match.DifferenceCount==0&&match.UnknownCount==0&&observed.ContentBytes==saved.ContentBytes);
                 Check(observed.Entries.All(e=>e.Blob==null)&&observed.Entries.Single(e=>e.Path=="/link").LinkBase64=="YWJj");
@@ -87,6 +96,6 @@ internal static class VirtualImageChecks
             Reject<InvalidDataException>(()=>FileSystemImage.OpenRead(source,maxSparseBytes:1024));
         }
         finally{dir.Delete(true);}
-        Console.WriteLine("28 virtual filesystem checks passed");
+        Console.WriteLine("34 virtual filesystem checks passed");
     }
 }

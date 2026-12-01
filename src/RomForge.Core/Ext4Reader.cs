@@ -344,61 +344,74 @@ public sealed class Ext4Reader
         if(inode.Size==0||inode.Size%info.BlockSize!=0)throw new InvalidDataException("Invalid directory size.");
         const int maxDirectory=64*1024*1024;
         if(inode.Size>maxDirectory)throw new InvalidDataException("Directory scan limit exceeded.");
-        byte[] bytes=new byte[(int)inode.Size];
-        using(var data=new MemoryStream(bytes,true))
-        {
-            data.SetLength(0);
-            Copy(inode,raw,data,maxDirectory,token);
-            if(data.Length!=bytes.Length)throw new InvalidDataException("Directory length mismatch.");
-        }
+        var map=Map(inode,raw,token);
+        int blockSize=(int)info.BlockSize,blocks=checked((int)(inode.Size/info.BlockSize));
+        uint seed=metadataCsum?Ext4Checksums.InodeSeed(checksumSeed,number,U32(raw,100)):0;
         var results=new List<Ext4DirectoryEntry>();var names=new HashSet<string>(StringComparer.Ordinal);
-        if(indexed)ValidateDxRoot(bytes,number);
-        if(metadataCsum)
+        // Keep only a bounded contiguous run in memory; directory records never
+        // cross a logical block. Explicit ReadAt also permits child inode reads.
+        const int bufferSize=256*1024;
+        byte[] rented=ArrayPool<byte>.Shared.Rent(Math.Min(bufferSize,(int)inode.Size));
+        try
         {
-            uint seed=Ext4Checksums.InodeSeed(checksumSeed,number,U32(raw,100));
-            int blockSize=(int)info.BlockSize;
-            for(int offset=0;offset<bytes.Length;offset+=blockSize)
+            int index=0,logical=0;
+            while(logical<blocks)
             {
                 token.ThrowIfCancellationRequested();
-                // HTree root/interior checksums use a distinct algorithm; not claimed here.
-                if(indexed&&(offset==0||(U32(bytes,offset)==0&&U16(bytes,offset+4)==blockSize&&bytes[offset+6]==0)))continue;
-                Ext4Checksums.VerifyDirectory(seed,bytes.AsSpan(offset,blockSize));
+                while(index<map.Count&&(ulong)logical>=map[index].Logical+map[index].Count)index++;
+                if(index>=map.Count||(ulong)logical<map[index].Logical||map[index].Zero)
+                    throw new InvalidDataException("Unmapped or unwritten EXT directory block.");
+                var extent=map[index];
+                int count=(int)Math.Min(Math.Min((ulong)(Math.Min(bufferSize,rented.Length)/blockSize),(ulong)(blocks-logical)),
+                    extent.Logical+extent.Count-(ulong)logical);
+                if(count<=0)throw new InvalidDataException("Invalid directory mapping progress.");
+                int length=count*blockSize;
+                ReadAt(image,checked((extent.Physical+(ulong)logical-extent.Logical)*info.BlockSize),rented.AsSpan(0,length),info.FileSystemBytes);
+                for(int i=0;i<count;i++,logical++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    ReadOnlySpan<byte> bytes=rented.AsSpan(i*blockSize,blockSize);
+                    bool interior=indexed&&logical!=0&&U32(bytes,0)==0&&U16(bytes,4)==blockSize&&bytes[6]==0;
+                    if(indexed&&logical==0)ValidateDxRoot(bytes,number,blocks);
+                    if(interior)ValidateDxNode(bytes,blocks);
+                    // HTree root/interior use a different checksum format, as before.
+                    if(metadataCsum&&(!indexed||(logical!=0&&!interior)))Ext4Checksums.VerifyDirectory(seed,bytes);
+                    for(int pos=0;pos<bytes.Length;)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if(bytes.Length-pos<8)throw new InvalidDataException("Truncated EXT directory.");
+                        uint child=U32(bytes,pos);int rec=U16(bytes,pos+4),len=hasType?bytes[pos+6]:U16(bytes,pos+6);
+                        if(rec<8||rec%4!=0||rec>bytes.Length-pos||len>255||len>rec-8)
+                            throw new InvalidDataException("Invalid EXT directory entry.");
+                        if(child!=0)
+                        {
+                            var nameBytes=bytes.Slice(pos+8,len);
+                            if(len==0||nameBytes.Contains((byte)0)||nameBytes.Contains((byte)'/'))throw new InvalidDataException("Invalid EXT name.");
+                            string name=StrictUtf8.GetString(nameBytes);
+                            if(!names.Add(name))throw new InvalidDataException("Duplicate EXT name.");
+                            if(name is not ("." or ".."))
+                            {
+                                if(results.Count>=100000)throw new InvalidDataException("Directory limit exceeded.");
+                                results.Add(new(name,child,hasType?bytes[pos+7]:(byte)0,ReadInode(child)));
+                            }
+                        }
+                        pos+=rec;
+                    }
+                }
             }
+            return results.AsReadOnly();
         }
-        for(int pos=0;pos<bytes.Length;)
-        {
-            token.ThrowIfCancellationRequested();
-            if(bytes.Length-pos<8)throw new InvalidDataException("Truncated EXT directory.");
-            uint child=U32(bytes,pos);int rec=U16(bytes,pos+4),len=hasType?bytes[pos+6]:U16(bytes,pos+6);
-            if(rec<8||rec%4!=0||rec>info.BlockSize-(uint)pos%info.BlockSize||rec>bytes.Length-pos||len>255||len>rec-8)
-                throw new InvalidDataException("Invalid EXT directory entry.");
-            // Interior HTree nodes use a fake unused record spanning the block.
-            // Root index data is hidden in the slack of the ".." record.
-            // Enumerate physical logical-directory blocks, not the hash lookup tree.
-            if(indexed&&pos%(int)info.BlockSize==0&&pos!=0&&child==0&&rec==info.BlockSize&&len==0)
-                ValidateDxNode(bytes.AsSpan(pos,rec),bytes.Length/(int)info.BlockSize);
-            if(child!=0)
-            {
-                var nameBytes=bytes.AsSpan(pos+8,len);
-                if(len==0||nameBytes.Contains((byte)0)||nameBytes.Contains((byte)'/'))throw new InvalidDataException("Invalid EXT name.");
-                string name=StrictUtf8.GetString(nameBytes);
-                if(!names.Add(name))throw new InvalidDataException("Duplicate EXT name.");
-                if(name is not ("." or ".."))
-                {if(results.Count>=100000)throw new InvalidDataException("Directory limit exceeded.");results.Add(new(name,child,hasType?bytes[pos+7]:(byte)0,ReadInode(child)));}
-            }
-            pos+=rec;
-        }
-        return results.AsReadOnly();
+        finally{ArrayPool<byte>.Shared.Return(rented);}
     }
-    private void ValidateDxRoot(byte[] bytes,uint number)
+    private void ValidateDxRoot(ReadOnlySpan<byte> bytes,uint number,int blocks)
     {
         int block=(int)info.BlockSize;
-        if(bytes.Length<block||block<1024||U32(bytes,0)!=number||U16(bytes,4)!=12||
+        if(bytes.Length!=block||block<1024||U32(bytes,0)!=number||U16(bytes,4)!=12||
             bytes[6]!=1||bytes[8]!=(byte)'.'||U32(bytes,12)==0||
             U16(bytes,16)!=block-12||bytes[18]!=2||bytes[20]!=(byte)'.'||bytes[21]!=(byte)'.'||
             U32(bytes,24)!=0||bytes[29]!=8||bytes[30]>2||bytes[31]!=0)
             throw new InvalidDataException("Invalid HTree root.");
-        ValidateDxEntries(bytes.AsSpan(0,block),32,bytes.Length/block);
+        ValidateDxEntries(bytes,32,blocks);
     }
     private static void ValidateDxNode(ReadOnlySpan<byte> block,int blocks)
         =>ValidateDxEntries(block,8,blocks);

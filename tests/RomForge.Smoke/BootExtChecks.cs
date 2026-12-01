@@ -83,12 +83,24 @@ internal static class BootExtChecks
         new Ext4Reader(new MemoryStream(multi)).CopyRegularFile(3,contiguous,3075);
         var expected=new byte[3075];Array.Fill(expected,(byte)0x65,0,2048);Array.Fill(expected,(byte)0x76,3072,3);
         Assert(contiguous.ToArray().SequenceEqual(expected));
+        // A two-block directory with the same child under distinct names.
+        var two=(byte[])ext.Clone();
+        U32(two,root+4,2048);U32(two,root+44,9);
+        U32(two,9216,3);U16(two,9220,1024);two[9222]=4;two[9223]=1;"next"u8.CopyTo(two.AsSpan(9224));
+        Assert(new Ext4Reader(new MemoryStream(two)).ListDirectory().Select(e=>e.Name).SequenceEqual(new[]{"test","next"}));
+        "test"u8.CopyTo(two.AsSpan(9224));
+        Reject<InvalidDataException>(()=>new Ext4Reader(new MemoryStream(two)).ListDirectory());
+        "next"u8.CopyTo(two.AsSpan(9224));U16(two,9220,1028);
+        Reject<InvalidDataException>(()=>new Ext4Reader(new MemoryStream(two)).ListDirectory());
+        U32(two,root+44,0);
+        Reject<InvalidDataException>(()=>new Ext4Reader(new MemoryStream(two)).ListDirectory());
+        Reject<OperationCanceledException>(()=>fs.ListDirectory(token:new CancellationToken(true)));
         // Replace the inline extent with a depth-one index to block 8.
         Array.Clear(ext,child+52,48);U16(ext,child+46,1);U32(ext,child+56,8);
         U16(ext,8192,0xf30a);U16(ext,8194,1);U16(ext,8196,84);U16(ext,8208,1);U32(ext,8212,7);
         using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
         U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("30 boot, DTBO and EXT checks passed");
+        Console.WriteLine("35 boot, DTBO and EXT checks passed");
     }
 }

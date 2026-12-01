@@ -23,8 +23,14 @@ public static class Lz4BlockEncoder
             if(prior<0||pos-prior>65535||!input.Slice(prior,4).SequenceEqual(input.Slice(pos,4)))
             {pos++;continue;}
             int match=4,limit=input.Length-5-pos;
-            while(match<limit&&input[prior+match]==input[pos+match])
-            {if((match&4095)==0)token.ThrowIfCancellationRequested();match++;}
+            while(match<limit)
+            {
+                token.ThrowIfCancellationRequested();
+                int count=Math.Min(4096,limit-match);
+                int same=input.Slice(prior+match,count).CommonPrefixLength(input.Slice(pos+match,count));
+                match+=same;
+                if(same!=count)break;
+            }
             int literal=pos-anchor;
             Emit(output,input.Slice(anchor,literal),pos-prior,match);
             int end=pos+match;
@@ -59,5 +65,15 @@ public static class Lz4BlockEncoder
         if(m>=15)Length(output,m-15);
     }
     private static void Length(Stream output,int n)
-    {while(n>=255){output.WriteByte(255);n-=255;}output.WriteByte((byte)n);}
+    {
+        if(n<255){output.WriteByte((byte)n);return;}
+        Span<byte> repeat=stackalloc byte[128];repeat.Fill(255);
+        int full=n/255;
+        while(full>0)
+        {
+            int count=Math.Min(repeat.Length,full);
+            output.Write(repeat[..count]);full-=count;
+        }
+        output.WriteByte((byte)(n%255));
+    }
 }
