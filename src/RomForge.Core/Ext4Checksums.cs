@@ -19,7 +19,39 @@ public static class Ext4Checksums
     }
     public static uint Update(uint state,ReadOnlySpan<byte> bytes)
     {
-        foreach(byte b in bytes)state=Table[(state^b)&255]^(state>>8);
+        if(System.Runtime.Intrinsics.X86.Sse42.X64.IsSupported)
+        {
+            while(bytes.Length>=8)
+            {
+                state=(uint)System.Runtime.Intrinsics.X86.Sse42.X64.Crc32(state,BinaryPrimitives.ReadUInt64LittleEndian(bytes));
+                bytes=bytes[8..];
+            }
+        }
+        else if(System.Runtime.Intrinsics.Arm.Crc32.Arm64.IsSupported)
+        {
+            while(bytes.Length>=8)
+            {
+                state=System.Runtime.Intrinsics.Arm.Crc32.Arm64.ComputeCrc32C(state,BinaryPrimitives.ReadUInt64LittleEndian(bytes));
+                bytes=bytes[8..];
+            }
+        }
+        if(System.Runtime.Intrinsics.X86.Sse42.IsSupported)
+        {
+            while(bytes.Length>=4)
+            {
+                state=System.Runtime.Intrinsics.X86.Sse42.Crc32(state,BinaryPrimitives.ReadUInt32LittleEndian(bytes));bytes=bytes[4..];
+            }
+            foreach(byte b in bytes)state=System.Runtime.Intrinsics.X86.Sse42.Crc32(state,b);
+        }
+        else if(System.Runtime.Intrinsics.Arm.Crc32.IsSupported)
+        {
+            while(bytes.Length>=4)
+            {
+                state=System.Runtime.Intrinsics.Arm.Crc32.ComputeCrc32C(state,BinaryPrimitives.ReadUInt32LittleEndian(bytes));bytes=bytes[4..];
+            }
+            foreach(byte b in bytes)state=System.Runtime.Intrinsics.Arm.Crc32.ComputeCrc32C(state,b);
+        }
+        else foreach(byte b in bytes)state=Table[(state^b)&255]^(state>>8);
         return state;
     }
     internal static uint AddNumber(uint seed,uint number)

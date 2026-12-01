@@ -4,7 +4,7 @@ namespace RomForge.Core;
 public sealed record PipelineJobDraft(string Partition,string Workspace,string Format,string MountPoint,long MaxContentBytes,
     long MaxImageBytes,string Compression,string? PatchFile,string Backend="external",long TimestampSeconds=0,bool MetadataChecksums=false,bool WideDescriptors=false,bool SparseFiles=false,bool CompactIndexes=false,bool InlineTails=false);
 public sealed record PipelineDraft(string SourceSuper,uint Slot,long MaxSuperBytes,ulong ReserveBytes,long MaxTotalContentBytes,
-    IReadOnlyList<PipelineJobDraft> Jobs);
+    IReadOnlyList<PipelineJobDraft> Jobs,int MaxParallelPartitions=1);
 public sealed record PipelineRecipePreview(PortPipelineRecipe Recipe,SuperBudgetReport MaximumSizeBudget,IReadOnlyList<string> Notes);
 
 /// <summary>Generate a pinned experimental pipeline recipe from explicit user-selected workspaces and tools.</summary>
@@ -14,7 +14,7 @@ public static class PipelineRecipeGenerator
     {
         registry=ToolRegistry.Validate(registry);
         if(!Path.IsPathFullyQualified(draft.SourceSuper)||draft.MaxSuperBytes<=0||draft.MaxTotalContentBytes<0||
-            draft.Jobs==null||draft.Jobs.Count is <1 or >32)throw new InvalidDataException("Invalid pipeline draft.");
+            draft.Jobs==null||draft.Jobs.Count is <1 or >32||draft.MaxParallelPartitions is <1 or >2)throw new InvalidDataException("Invalid pipeline draft.");
         string source=Path.GetFullPath(draft.SourceSuper);ImageWorkspace.Ordinary(source);
         if(new FileInfo(source).Length<=0||new FileInfo(source).Length>draft.MaxSuperBytes)
             throw new InvalidDataException("Source Super exceeds limit.");
@@ -92,7 +92,7 @@ public static class PipelineRecipeGenerator
             "Manifest hashes and tool digests are pinned; full blob and metadata checks are deferred to the executor.",
             "The source/workspace mappings are explicit user choices, not automatic compatibility decisions."};
         if(!budget.AggregateFits)notes.Add("Maximum requested sizes exceed aggregate/group limits; actual smaller images might fit. Reduce limits or review before execution.");
-        return new(new(1,sourceHash,draft.Slot,draft.MaxSuperBytes,draft.ReserveBytes,draft.MaxTotalContentBytes,jobs.AsReadOnly()),budget,notes.AsReadOnly());
+        return new(new(1,sourceHash,draft.Slot,draft.MaxSuperBytes,draft.ReserveBytes,draft.MaxTotalContentBytes,jobs.AsReadOnly(),draft.MaxParallelPartitions),budget,notes.AsReadOnly());
     }
     public static void SaveRecipe(string path,PipelineRecipePreview preview)=>ProjectFiles.WriteNew(path,preview.Recipe);
 }

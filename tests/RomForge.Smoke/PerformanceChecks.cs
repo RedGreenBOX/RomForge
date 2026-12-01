@@ -62,6 +62,9 @@ internal static class PerformanceChecks
             SparseConverter.Expand(input,output,size);
             return output.ToArray();
         },Verify);
+        byte[] crcExpected=BitConverter.GetBytes(Ext4Checksums.Update(uint.MaxValue,raw));
+        Measure("ext4-crc32c",size,()=>BitConverter.GetBytes(Ext4Checksums.Update(uint.MaxValue,raw)),
+            value=>{if(!value.SequenceEqual(crcExpected))throw new Exception("CRC32C benchmark mismatch.");});
         using var process=Process.GetCurrentProcess();
         process.Refresh();
         var report=new

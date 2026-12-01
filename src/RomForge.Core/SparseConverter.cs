@@ -26,6 +26,15 @@ public static partial class SparseConverter
     }
     internal static uint UpdateCrc(uint crc,ReadOnlySpan<byte> data)
     {
+        if(System.Runtime.Intrinsics.Arm.Crc32.Arm64.IsSupported)
+        {
+            while(data.Length>=8)
+            {
+                crc=System.Runtime.Intrinsics.Arm.Crc32.Arm64.ComputeCrc32(crc,BinaryPrimitives.ReadUInt64LittleEndian(data));data=data[8..];
+            }
+            foreach(byte b in data)crc=System.Runtime.Intrinsics.Arm.Crc32.ComputeCrc32(crc,b);
+            return crc;
+        }
         var t=Slices;
         while(data.Length>=8)
         {

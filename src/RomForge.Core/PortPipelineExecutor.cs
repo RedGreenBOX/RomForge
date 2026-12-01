@@ -4,7 +4,7 @@ namespace RomForge.Core;
 
 public sealed record PipelinePartition(string Partition,string Workspace,WorkspacePatchRecipe? Patch,PartitionRebuildRecipe Rebuild);
 public sealed record PortPipelineRecipe(int SchemaVersion,string SourceSha256,uint Slot,long MaxSuperBytes,ulong ReserveBytes,
-    long MaxTotalContentBytes,IReadOnlyList<PipelinePartition> Partitions)
+    long MaxTotalContentBytes,IReadOnlyList<PipelinePartition> Partitions,int MaxParallelPartitions=1)
 {
     public static PortPipelineRecipe ReadFile(string file)=>RecipeJson.Read<PortPipelineRecipe>(file);
 }
@@ -18,7 +18,7 @@ public static class PortPipelineExecutor
     public static async Task<PortPipelineResult> RunAsync(string sourceSuper,string output,PortPipelineRecipe recipe,CancellationToken token=default,IReadOnlyDictionary<string,FirmwareAvbPolicy>? signing=null,string? keyPem=null)
     {
         if(recipe.SchemaVersion!=1||recipe.MaxSuperBytes<=0||recipe.MaxTotalContentBytes<0||
-            recipe.Partitions==null||recipe.Partitions.Count is <1 or >32)
+            recipe.Partitions==null||recipe.Partitions.Count is <1 or >32||recipe.MaxParallelPartitions is <1 or >2)
             throw new InvalidDataException("Invalid pipeline recipe.");
         sourceSuper=Path.GetFullPath(sourceSuper);ImageWorkspace.Ordinary(sourceSuper);
         string sourceDigest=SuperBuildRecipe.Digest(recipe.SourceSha256);
@@ -61,24 +61,33 @@ public static class PortPipelineExecutor
         try
         {
             string jobsDirectory=Directory.CreateDirectory(Path.Combine(stage,"jobs")).FullName;
-            var completed=new List<PipelinePartitionResult>();
-            var replacements=new List<SuperReplacement>();
-            foreach(var job in recipe.Partitions)
+            var completed=new PipelinePartitionResult[recipe.Partitions.Count];
+            var replacements=new SuperReplacement[recipe.Partitions.Count];
+            // Opt-in native unsigned work only; weak machines and external tools remain serial.
+            int workers=recipe.MaxParallelPartitions==2&&signing==null&&Environment.ProcessorCount>=4&&
+                GC.GetGCMemoryInfo().TotalAvailableMemoryBytes>=4L*1024*1024*1024&&
+                recipe.Partitions.All(j=>j.Rebuild.Backend is "native-ext4" or "native-erofs")?2:1;
+            phase="partition-jobs";
+            async Task RunJob(int index,CancellationToken jobToken)
             {
-                token.ThrowIfCancellationRequested();
+                var job=recipe.Partitions[index];
+                string jobPhase=job.Partition+":initialize";
+                try
+                {
+                jobToken.ThrowIfCancellationRequested();
                 string jobRoot=Directory.CreateDirectory(Path.Combine(jobsDirectory,job.Partition)).FullName;
                 string workspace=Path.GetFullPath(job.Workspace);
                 var rebuild=job.Rebuild;
                 if(job.Patch!=null)
                 {
-                    phase=job.Partition+":patch";
-                    var patched=WorkspacePatchExecutor.Apply(workspace,Path.Combine(jobRoot,"patched"),job.Patch,token);
+                    jobPhase=job.Partition+":patch";
+                    var patched=WorkspacePatchExecutor.Apply(workspace,Path.Combine(jobRoot,"patched"),job.Patch,jobToken);
                     workspace=patched.Directory;
                     rebuild=rebuild with{ManifestSha256=patched.ManifestSha256};
                 }
-                phase=job.Partition+":rebuild";
+                jobPhase=job.Partition+":rebuild";
                 string rebuilt=Path.Combine(jobRoot,"rebuilt");
-                var result=await PartitionRebuilder.BuildAsync(workspace,rebuilt,rebuild,token);
+                var result=await PartitionRebuilder.BuildAsync(workspace,rebuilt,rebuild,jobToken);
                 if(!result.ObservedMatch||result.Comparison.DifferenceCount!=0||result.Comparison.UnknownCount!=0)
                     throw new InvalidDataException("Rebuilt partition differs from the expected workspace.");
                 if(result.Status!="EXPERIMENTAL_OBSERVED_MATCH"||result.FlashEnabled||result.ImageFile!="partition.img"||result.Partition!=job.Partition||result.Bytes<=0)
@@ -86,34 +95,47 @@ public static class PortPipelineExecutor
                 string imagePath=Path.Combine(rebuilt,result.ImageFile);
                 ImageWorkspace.Ordinary(imagePath);
                 if(new FileInfo(imagePath).Length!=result.Bytes)throw new InvalidDataException("Rebuilt image length mismatch.");
-                if(signing==null)replacements.Add(new(job.Partition,imagePath,result.Sha256));
+                if(signing==null)replacements[index]=new(job.Partition,imagePath,result.Sha256);
                 string? signedImage=null;AvbSigningResult? signed=null;
                 if(signing!=null)
                 {
-                    phase=job.Partition+":avb";
+                    jobPhase=job.Partition+":avb";
                     var policy=signing[job.Partition];
                     if(policy.Mode!="hashtree-footer"||!FirmwarePipeline.ValidDescriptorName(job.Partition,policy.DescriptorName))
                         throw new InvalidDataException("Logical partition requires an explicit matching hashtree policy.");
                     signedImage="jobs/"+job.Partition+"/signed.img";
                     signed=AvbWriter.Build(Path.Combine(rebuilt,result.ImageFile),Path.Combine(stage,signedImage),keyPem!,
-                        policy.Recipe(result.Sha256,result.Bytes,recipe.MaxSuperBytes),token);
-                    replacements.Add(new(job.Partition,Path.Combine(stage,signedImage),signed.OutputSha256));
+                        policy.Recipe(result.Sha256,result.Bytes,recipe.MaxSuperBytes),jobToken);
+                    replacements[index]=new(job.Partition,Path.Combine(stage,signedImage),signed.OutputSha256);
                     signed=signed with{Output=signedImage};
                 }
-                completed.Add(new(job.Partition,result.ManifestSha256,result.Sha256,result.Bytes,
-                    "jobs/"+job.Partition+"/rebuilt/rebuild-report.json",signedImage,signed));
+                completed[index]=new(job.Partition,result.ManifestSha256,result.Sha256,result.Bytes,
+                    "jobs/"+job.Partition+"/rebuilt/rebuild-report.json",signedImage,signed);
+                }
+                catch(Exception error) when(error is not OperationCanceledException)
+                {throw new InvalidOperationException(jobPhase+": "+error.Message,error);}
+            }
+            if(workers==1)
+            {
+                for(int i=0;i<recipe.Partitions.Count;i++)await RunJob(i,token);
+            }
+            else
+            {
+                await Parallel.ForEachAsync(Enumerable.Range(0,recipe.Partitions.Count),
+                    new ParallelOptions{MaxDegreeOfParallelism=workers,CancellationToken=token},
+                    async (index,jobToken)=>await RunJob(index,jobToken));
             }
             // The rebuilds are owned by this transaction. Reuse them directly instead of
             // duplicating all images in a second preparation directory. The builder checks
             // capacity, source digest, replacement digests and readback independently.
-            var superRecipe=new SuperBuildRecipe(recipe.Slot,recipe.MaxSuperBytes,recipe.ReserveBytes,sourceDigest,replacements.AsReadOnly());
+            var superRecipe=new SuperBuildRecipe(recipe.Slot,recipe.MaxSuperBytes,recipe.ReserveBytes,sourceDigest,Array.AsReadOnly(replacements));
             phase="super-resize";
             var built=await ResizedSuperBuilder.BuildAsync(sourceSuper,Path.Combine(stage,"super.img"),superRecipe,token);
             foreach(var replacement in replacements)
                 if(!built.PartitionHashes.TryGetValue(replacement.Partition,out string? sha)||sha!=SuperBuildRecipe.Digest(replacement.Sha256))
                     throw new InvalidDataException("Super partition readback mismatch.");
             var final=new PortPipelineResult(output,"EXPERIMENTAL_SUPER", "super.img",built.Sha256,built.Bytes,
-                completed.AsReadOnly(),false,false);
+                Array.AsReadOnly(completed),false,false);
             using(var file=File.Create(Path.Combine(stage,"pipeline-report.json")))JsonSerializer.Serialize(file,final,RecipeJson.Options);
             token.ThrowIfCancellationRequested();Directory.Move(stage,output);return final;
         }

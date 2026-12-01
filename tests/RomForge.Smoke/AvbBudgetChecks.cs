@@ -9,6 +9,24 @@ internal static class AvbBudgetChecks
     static void Reject<T>(Action a)where T:Exception{try{a();}catch(T){return;}throw new Exception("Expected "+typeof(T).Name);}
     public static void Run()
     {
+        // CRC32C independent bitwise reference, all tail lengths and nonzero initial states.
+        static uint Reference(uint crc,ReadOnlySpan<byte> data)
+        {
+            foreach(byte b in data)
+            {
+                crc^=b;
+                for(int bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)!=0?0x82f63b78u:0);
+            }
+            return crc;
+        }
+        Check(~Ext4Checksums.Update(uint.MaxValue,"123456789"u8)==0xe3069283u);
+        var random=new Random(412);
+        byte[] crcData=new byte[8193];random.NextBytes(crcData);
+        foreach(int length in new[]{0,1,2,3,4,5,7,8,9,15,16,17,4095,4096,8191})
+        {
+            const uint seed=0x789abcde;
+            Check(Ext4Checksums.Update(seed,crcData.AsSpan(1,length))==Reference(seed,crcData.AsSpan(1,length)));
+        }
         byte[] unsigned=new byte[448];"AVB0"u8.CopyTo(unsigned);W32(unsigned,4,1);W64(unsigned,20,192);
         W64(unsigned,104,136);W64(unsigned,112,7);W32(unsigned,124,2);
         W64(unsigned,256,2);W64(unsigned,264,120);W64(unsigned,272,4096);W32(unsigned,312,4);
@@ -42,6 +60,6 @@ internal static class AvbBudgetChecks
         var metadataOverlap=meta with{Devices=[meta.Devices[0] with{FirstLogicalSector=8}]};
         Reject<InvalidDataException>(()=>SuperBudgetPlanner.Analyze(metadataOverlap,new Dictionary<string,ulong>(),0));
         Reject<NotSupportedException>(()=>SuperExtentAllocator.Allocate(metadataOverlap,new Dictionary<string,ulong>(),0));
-        Console.WriteLine("17 AVB and super budget checks passed");
+        Console.WriteLine("33 AVB, CRC32C and super budget checks passed");
     }
 }

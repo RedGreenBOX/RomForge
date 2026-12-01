@@ -17,6 +17,7 @@ public sealed class PipelineWindow : UserControl
     private readonly List<PipelineJobDraft> jobs=new();
     private readonly ListView list=new(){SelectionMode=ListViewSelectionMode.Single,MaxHeight=180,DisplayMemberPath="Partition"};
     private readonly TextBox registryPath,super,slot,superLimit,reserve,total,partition,workspace,mount,contentLimit,imageLimit,patch,output,recipePath;
+    private readonly CheckBox parallelPartitions=new(){Content="Параллельная сборка (до 2 нативных разделов, повышенная нагрузка)"};
     private readonly CheckBox metadataChecksums=new(){Content="EXT4: CRC32C metadata_csum"};
     private readonly CheckBox wideDescriptors=new(){Content="EXT4: 64-byte group descriptors"};
     private readonly CheckBox sparseFiles=new(){Content="EXT4: omit all-zero file blocks"};
@@ -59,6 +60,7 @@ public sealed class PipelineWindow : UserControl
         super=Field("RAW Super");AsyncButton("Выбрать Super",()=>Pick(super,false));
         slot=Field("Слот","0");superLimit=Field("Лимит Super, ГиБ","32");reserve=Field("Резерв, МиБ","1024");
         total=Field("Суммарный лимит содержимого, ГиБ","32");
+        form.Children.Add(parallelPartitions);
         Heading("3. Разделы для пересборки");
         partition=Field("Точное имя раздела (например system_a)");
         workspace=Field("Папка рабочей области");AsyncButton("Выбрать workspace",()=>Pick(workspace,true));
@@ -167,7 +169,7 @@ public sealed class PipelineWindow : UserControl
             if(!uint.TryParse(slot.Text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out uint n))throw new ArgumentException("Некорректный слот.");
             var registry=Registry();
             var draft=new PipelineDraft(Absolute(super),n,Units(superLimit,1L<<30),(ulong)Units(reserve,1L<<20),
-                Units(total,1L<<30),jobs.ToArray());
+                Units(total,1L<<30),jobs.ToArray(),parallelPartitions.IsChecked==true?2:1);
             string? destination=save?Absolute(recipePath):execute?Absolute(output):null;
             if(execute)
             {

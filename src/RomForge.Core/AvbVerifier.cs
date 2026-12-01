@@ -63,18 +63,21 @@ public static class AvbHashTree
             throw new InvalidDataException("Invalid tree recipe.");
         source=Path.GetFullPath(source);output=PipelinePaths.NewDirectory(output);
         string expected=SuperBuildRecipe.Digest(recipe.SourceSha256);
-        if(PipelinePaths.Hash(source,token)!=expected)throw new InvalidDataException("Source SHA-256 mismatch.");
         byte[] salt=Convert.FromHexString(recipe.SaltHex);
-        using var input=File.OpenRead(source);
-        if(input.Length>recipe.MaxImageBytes)throw new InvalidDataException("Source exceeds limit.");
-        var (root,tree)=Build(input,input.Length,recipe.BlockSize,recipe.Algorithm,salt,recipe.MaxTreeBytes,token);
-        if(PipelinePaths.Hash(source,token)!=expected)throw new InvalidDataException("Source changed.");
+        ImageWorkspace.Ordinary(source);
+        using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan);
+        long length=input.Length;
+        if(length>recipe.MaxImageBytes)throw new InvalidDataException("Source exceeds limit.");
+        if(PipelinePaths.HashStream(input,token)!=expected)throw new InvalidDataException("Source SHA-256 mismatch.");
+        var (root,tree)=Build(input,length,recipe.BlockSize,recipe.Algorithm,salt,recipe.MaxTreeBytes,token);
+        input.Position=0;
+        if(PipelinePaths.HashStream(input,token)!=expected||input.Length!=length)throw new InvalidDataException("Source changed.");
         string stage=output+"."+Guid.NewGuid().ToString("N")+".partial";bool created=false;
         try
         {
             using(var f=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {created=true;f.Write(tree);f.Flush(true);}
-            string digest=PipelinePaths.Hash(stage,token);token.ThrowIfCancellationRequested();
+            string digest=Convert.ToHexStringLower(SHA256.HashData(tree));token.ThrowIfCancellationRequested();
             File.Move(stage,output,false);created=false;
             return new(output,input.Length,tree.Length,Convert.ToHexStringLower(root),digest,false);
         }
