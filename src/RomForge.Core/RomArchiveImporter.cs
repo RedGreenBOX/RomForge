@@ -49,19 +49,25 @@ public static class RomArchiveImporter
                 string path=Path.Combine(staging,name);
                 using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 long remaining=size;
+                ImageKind imageKind=ImageKind.Unknown;
+                bool identified=false;
                 await using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.Asynchronous))
                 {
                     while(remaining>0)
                     {
                         int take=(int)Math.Min(bufferSize,remaining);
                         await stream.ReadExactlyAsync(buffer.AsMemory(0,take),token);
+                        if(!identified)
+                        {
+                            imageKind=ImageProbe.Identify(buffer.AsSpan(0,Math.Min(take,12288)));
+                            identified=true;
+                        }
                         hash.AppendData(buffer,0,take);
                         await output.WriteAsync(buffer.AsMemory(0,take),token);remaining-=take;
                     }
                     if(await stream.ReadAsync(buffer.AsMemory(0,1),token)!=0)throw new InvalidDataException("Entry exceeds declared size.");
                     await output.FlushAsync(token);
                 }
-                var imageKind=await ImageProbe.IdentifyFileAsync(path,token);
                 if(name.Equals("payload.bin",StringComparison.OrdinalIgnoreCase)&&imageKind!=ImageKind.Payload)
                     throw new InvalidDataException("Invalid payload.bin signature.");
                 total+=size;
@@ -117,8 +123,8 @@ public static class RomArchiveImporter
     }
     private static bool IsCandidate(string path)
     {
-        string name=path.Split('/')[^1];
-        return name.Equals("payload.bin",StringComparison.OrdinalIgnoreCase)||name.EndsWith(".img",StringComparison.OrdinalIgnoreCase);
+        ReadOnlySpan<char> name=path.AsSpan(path.LastIndexOf('/')+1);
+        return name.Equals("payload.bin".AsSpan(),StringComparison.OrdinalIgnoreCase)||name.EndsWith(".img".AsSpan(),StringComparison.OrdinalIgnoreCase);
     }
     private static string SafeImageName(string path)
     {
@@ -153,7 +159,7 @@ public static class RomArchiveImporter
         {
             if(buffer.Length==0)return 0;
             if(remaining==0)
-            {var one=new byte[1];if(await inner.ReadAsync(one.AsMemory(),cancellationToken)==0)return 0;throw new InvalidDataException("TAR scan limit exceeded.");}
+            {if(await inner.ReadAsync(buffer[..1],cancellationToken)==0)return 0;throw new InvalidDataException("TAR scan limit exceeded.");}
             int n=await inner.ReadAsync(buffer[..(int)Math.Min(buffer.Length,remaining)],cancellationToken);remaining-=n;return n;
         }
         public override Task<int> ReadAsync(byte[] buffer,int offset,int count,CancellationToken cancellationToken)=>

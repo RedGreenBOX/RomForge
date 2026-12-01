@@ -47,6 +47,15 @@ internal static class PatchCodecChecks
         }
         byte[] longLiteral=new byte[1024*1024+15];rng.NextBytes(longLiteral);
         Check(Lz4BlockDecoder.Decode(Lz4BlockEncoder.Encode(longLiteral),longLiteral.Length).SequenceEqual(longLiteral));
+        byte[] multiFrame=new byte[8*1024*1024+4097];
+        Array.Fill(multiFrame,(byte)0x51);multiFrame[^1]=0x52;
+        using(var frame=new MemoryStream())
+        {
+            Lz4LegacyFrame.Encode(multiFrame,frame);
+            byte[] encoded=frame.ToArray();
+            Check(Lz4LegacyFrame.Decode(encoded,multiFrame.Length).SequenceEqual(multiFrame));
+            Reject<InvalidDataException>(()=>Lz4LegacyFrame.Decode(encoded,multiFrame.Length-1));
+        }
         using var canceledFrame=new MemoryStream();
         Reject<OperationCanceledException>(()=>Lz4LegacyFrame.Encode([1],canceledFrame,new CancellationToken(true)));
         Check(canceledFrame.Length==0);
@@ -80,6 +89,6 @@ internal static class PatchCodecChecks
         var fs=new Ext4Reader(new MemoryStream(ext));
         Check(fs.ReadAllXattrs(2).Single().ValueBase64=="dGVzdA==");
         W16(ext,entry+2,32);Reject<InvalidDataException>(()=>fs.ReadAllXattrs(2));
-        Console.WriteLine("57 patch, codec and external xattr checks passed");
+        Console.WriteLine("59 patch, codec and external xattr checks passed");
     }
 }

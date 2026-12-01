@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
 namespace RomForge.Core;
@@ -17,14 +18,37 @@ public static class RamdiskEngine
     internal static byte[] ReadBounded(Stream input,int limit,CancellationToken token)
     {
         if(limit<0||limit>Maximum)throw new ArgumentOutOfRangeException(nameof(limit));
-        using var output=new MemoryStream();byte[] buffer=new byte[65536];int n;
-        while((n=input.Read(buffer))!=0)
+        token.ThrowIfCancellationRequested();
+        if(input.CanSeek)
         {
+            long length=input.Length-input.Position;
+            if(length<0||length>limit)throw new InvalidDataException("Ramdisk size limit exceeded.");
+            byte[] bytes=new byte[(int)length];
+            for(int offset=0;offset<bytes.Length;)
+            {
+                token.ThrowIfCancellationRequested();
+                int count=Math.Min(65536,bytes.Length-offset);
+                input.ReadExactly(bytes.AsSpan(offset,count));offset+=count;
+            }
+            if(input.ReadByte()!=-1)throw new InvalidDataException("Ramdisk source length changed.");
             token.ThrowIfCancellationRequested();
-            if(n>limit-output.Length)throw new InvalidDataException("Ramdisk size limit exceeded.");
-            output.Write(buffer,0,n);
+            return bytes;
         }
-        return output.ToArray();
+        using var output=new MemoryStream();
+        byte[] buffer=ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            int n;
+            while((n=input.Read(buffer,0,65536))!=0)
+            {
+                token.ThrowIfCancellationRequested();
+                if(n>limit-output.Length)throw new InvalidDataException("Ramdisk size limit exceeded.");
+                output.Write(buffer,0,n);
+            }
+            token.ThrowIfCancellationRequested();
+            return output.ToArray();
+        }
+        finally{ArrayPool<byte>.Shared.Return(buffer);}
     }
     public static RamdiskArchive Decode(byte[] bytes,int maxDecodedBytes,CancellationToken token=default)
     {
@@ -90,7 +114,15 @@ public static class RamdiskEngine
             using(var f=new FileStream(result,FileMode.CreateNew,FileAccess.Write))
             {
                 if(decoded.Compression=="gzip")
-                {using var gzip=new GZipStream(f,CompressionLevel.Optimal,true);gzip.Write(raw);}
+                {
+                    using var gzip=new GZipStream(f,CompressionLevel.Optimal,true);
+                    for(int offset=0;offset<raw.Length;)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int count=Math.Min(1024*1024,raw.Length-offset);
+                        gzip.Write(raw,offset,count);offset+=count;
+                    }
+                }
                 else if(decoded.Compression=="lz4-legacy")Lz4LegacyFrame.Encode(raw,f,token);
                 else f.Write(raw);
             }

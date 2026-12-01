@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 namespace RomForge.Core;
 
@@ -15,6 +16,9 @@ public static class Lz4LegacyFrame
             throw new InvalidDataException("Invalid legacy LZ4 frame or output limit.");
         token.ThrowIfCancellationRequested();
         using var output=new MemoryStream();int pos=4;int blocks=0;
+        byte[] scratch=ArrayPool<byte>.Shared.Rent(Math.Max(1,Math.Min(Block,maxDecodedBytes)));
+        try
+        {
         while(pos<bytes.Length)
         {
             token.ThrowIfCancellationRequested();
@@ -23,14 +27,16 @@ public static class Lz4LegacyFrame
             if(size==0||size>MaxEncodedBlock||size>(uint)(bytes.Length-pos))
                 throw new InvalidDataException("Invalid legacy LZ4 block size.");
             int limit=(int)Math.Min(Block,maxDecodedBytes-output.Length);
-            byte[] decoded=Lz4BlockDecoder.DecodeBounded(bytes.Slice(pos,(int)size),limit,token);
+            int decoded=Lz4BlockDecoder.DecodeInto(bytes.Slice(pos,(int)size),scratch.AsSpan(0,limit),token);
             pos+=(int)size;
-            if(decoded.Length==0||(pos<bytes.Length&&decoded.Length!=Block))
+            if(decoded==0||(pos<bytes.Length&&decoded!=Block))
                 throw new InvalidDataException("Invalid legacy LZ4 block length.");
-            output.Write(decoded);blocks++;
+            output.Write(scratch,0,decoded);blocks++;
         }
         if(blocks==0)throw new InvalidDataException("Empty legacy LZ4 frame.");
         return output.ToArray();
+        }
+        finally{ArrayPool<byte>.Shared.Return(scratch);}
     }
     public static void Encode(ReadOnlySpan<byte> bytes,Stream output,CancellationToken token=default)
     {

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -28,6 +29,11 @@ internal static class RomArchiveChecks
             await Reject<IOException>(()=>RomArchiveImporter.ImportAsync(P("ok.zip"),P("ok"),1024));
             await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("ok.zip"),P("limit"),9));
             Assert(!Directory.Exists(P("limit")));
+            byte[] super=new byte[1024*1024+15];
+            BinaryPrimitives.WriteUInt32LittleEndian(super.AsSpan(8192),0x616c4467u);
+            Zip(P("super.zip"),("images/super.img",super));
+            var large=await RomArchiveImporter.ImportAsync(P("super.zip"),P("super"),super.Length);
+            Assert(large.Files.Single().Kind==ImageKind.Super&&large.Files.Single().Sha256==Convert.ToHexStringLower(SHA256.HashData(super)));
             Zip(P("traversal.zip"),("../boot.img",img));
             await Reject<InvalidDataException>(()=>RomArchiveImporter.ImportAsync(P("traversal.zip"),P("traversal"),1024));
             Zip(P("dupe.zip"),("a/boot.img",img),("b/BOOT.img",img));
@@ -55,6 +61,6 @@ internal static class RomArchiveChecks
             Assert(!root.EnumerateDirectories(".romforge-import-*").Any());
         }
         finally{root.Delete(true);}
-        Console.WriteLine("16 ROM archive checks passed");
+        Console.WriteLine("17 ROM archive checks passed");
     }
 }

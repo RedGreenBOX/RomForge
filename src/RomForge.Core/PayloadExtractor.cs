@@ -10,7 +10,7 @@ public sealed record PayloadExtractionResult(string Partition,long Bytes,string 
 
 public static partial class PayloadReader
 {
-    private sealed record Extent(ulong Start,ulong Count);
+    private readonly record struct Extent(ulong Start,ulong Count);
     private sealed record Operation(ulong Type,ulong Offset,ulong Length,byte[]? Hash,List<Extent> Extents);
     private sealed record Partition(string Name,ulong Size,byte[] Hash,List<Operation> Operations,bool OldInfo);
     private const int MaxBlob=64*1024*1024;
@@ -23,13 +23,11 @@ public static partial class PayloadReader
             output.Position!=0||output.Length!=0||maxOutputBytes<0)
             throw new ArgumentException("Empty, seekable read/write output required.");
         token.ThrowIfCancellationRequested();
-        var inventory=Read(input,token:token);
+        var (version,dataOffset,manifest)=ReadMetadata(input,64*1024*1024,token);
+        var inventory=ParseInventory(version,dataOffset,manifest,token);
         if(inventory.MinorVersion!=0||inventory.PartialUpdate)
             throw new NotSupportedException("Only full non-partial OTA payloads are supported.");
         if(inventory.BlockSize>1024*1024) throw new InvalidDataException("Unsupported block size.");
-        input.Position=4; Span<byte> h=stackalloc byte[16];input.ReadExactly(h);
-        int len=checked((int)BinaryPrimitives.ReadUInt64BigEndian(h[8..]));
-        input.Position=24;var manifest=new byte[len];input.ReadExactly(manifest);
         var r=new Wire(manifest);Partition? selected=null;
         ulong? signaturesOffset=null,signaturesSize=null;
         while(r.Next(out int f,out int w))
@@ -42,7 +40,8 @@ public static partial class PayloadReader
                 var bytes=r.Bytes();var nameReader=new Wire(bytes);string? name=null;
                 while(nameReader.Next(out int pf,out int pw))
                 {
-                    if(pf==1&&pw==2)name=new UTF8Encoding(false,true).GetString(nameReader.Bytes());
+                    token.ThrowIfCancellationRequested();
+                    if(pf==1&&pw==2)name=StrictUtf8.GetString(nameReader.Bytes());
                     else nameReader.Skip(pw);
                 }
                 if(name==partition) selected=ParsePartition(bytes,token);
@@ -97,6 +96,34 @@ public static partial class PayloadReader
             token.ThrowIfCancellationRequested();
             if(op.Type==6) continue; // Newly extended empty file/stream has zeroed contents.
             input.Position=checked(inventory.DataOffset+(long)op.Offset);
+            if(op.Type==0)
+            {
+                // Raw operations need no decompressor or full blob allocation.
+                // Verify the exact unpadded source bytes; caller discards output on failure.
+                using var rawHash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                ulong remainingRaw=op.Length;
+                foreach(var extent in op.Extents)
+                {
+                    output.Position=checked((long)(extent.Start*inventory.BlockSize));
+                    ulong remaining=extent.Count*inventory.BlockSize;
+                    while(remaining>0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int n=(int)Math.Min((ulong)bufferSize,remaining);
+                        int read=(int)Math.Min((ulong)n,remainingRaw);
+                        if(read>0)
+                        {
+                            input.ReadExactly(buffer.AsSpan(0,read));
+                            rawHash.AppendData(buffer,0,read);remainingRaw-=(uint)read;
+                        }
+                        if(read<n)buffer.AsSpan(read,n-read).Clear();
+                        output.Write(buffer,0,n);remaining-=(uint)n;
+                    }
+                }
+                if(remainingRaw!=0||!CryptographicOperations.FixedTimeEquals(rawHash.GetHashAndReset(),op.Hash!))
+                    throw new InvalidDataException("Operation SHA-256 mismatch.");
+                continue;
+            }
             int blobLength=(int)op.Length;
             var blob=ArrayPool<byte>.Shared.Rent(blobLength);
             try
@@ -114,7 +141,6 @@ public static partial class PayloadReader
             using var memory=new MemoryStream(blob,0,blobLength,false);
             using Stream decoded=op.Type switch
             {
-                0=>memory,
                 1=>BZip2Stream.Create(memory,SharpCompress.Compressors.CompressionMode.Decompress,false),
                 8=>new XZStream(memory),
                 _=>throw new NotSupportedException()
@@ -147,6 +173,7 @@ public static partial class PayloadReader
         int count;
         while((count=output.Read(buffer,0,bufferSize))!=0)
         {token.ThrowIfCancellationRequested();hash.AppendData(buffer,0,count);}
+        token.ThrowIfCancellationRequested();
         var digest=hash.GetHashAndReset();
         if(!CryptographicOperations.FixedTimeEquals(digest,part.Hash))throw new InvalidDataException("Partition SHA-256 mismatch.");
         return new(part.Name,(long)part.Size,Convert.ToHexString(digest),part.Operations.Count);
@@ -156,6 +183,7 @@ public static partial class PayloadReader
     public static PayloadExtractionResult ExtractFile(string source,string destination,string partition,long maxOutputBytes,
         CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();ImageWorkspace.Ordinary(source);
         destination=Path.GetFullPath(destination);
         if(File.Exists(destination))throw new IOException("Destination already exists.");
         string temp=destination+"."+Guid.NewGuid().ToString("N")+".partial";
@@ -177,7 +205,7 @@ public static partial class PayloadReader
         while(r.Next(out int f,out int w))
         {
             token.ThrowIfCancellationRequested();
-            if(f==1&&w==2){if(name!=null)throw new InvalidDataException("Duplicate partition name.");name=new UTF8Encoding(false,true).GetString(r.Bytes());}
+            if(f==1&&w==2){if(name!=null)throw new InvalidDataException("Duplicate partition name.");name=StrictUtf8.GetString(r.Bytes());}
             else if(f==6&&w==2){old=true;r.Bytes();}
             else if(f==7&&w==2)
             {

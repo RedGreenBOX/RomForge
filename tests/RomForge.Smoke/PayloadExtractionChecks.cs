@@ -11,7 +11,7 @@ internal static class PayloadExtractionChecks
     static byte[] Bytes(int f,byte[] data)=>Join(V((ulong)f*8+2),V((ulong)data.Length),data);
     static byte[] Fixture(ulong type,byte[] blob,byte[] raw,bool badHash=false,bool overlap=false,bool delta=false,bool duplicateBlock=false,bool duplicateType=false)
     {
-        byte[] ext=Join(Num(1,0),Num(2,1));
+        byte[] ext=Join(Num(1,0),Num(2,(ulong)raw.Length/4096));
         byte[] op=Join(Num(1,type),duplicateType?Num(1,type):[],Num(2,0),Num(3,(ulong)blob.Length),Bytes(6,ext),
             blob.Length==0?[]:Bytes(8,badHash?new byte[32]:SHA256.HashData(blob)));
         byte[] info=Join(Num(1,(ulong)raw.Length),Bytes(2,SHA256.HashData(raw)));
@@ -45,6 +45,26 @@ internal static class PayloadExtractionChecks
         Reject<InvalidDataException>(()=>PayloadReader.Extract(new MemoryStream(Fixture(0,raw,raw,duplicateBlock:true)),new MemoryStream(),"system",4096));
         Reject<InvalidDataException>(()=>PayloadReader.Extract(new MemoryStream(Fixture(0,raw,raw,duplicateType:true)),new MemoryStream(),"system",4096));
         Reject<OperationCanceledException>(()=>PayloadReader.Read(new MemoryStream(Fixture(0,raw,raw)),token:new CancellationToken(true)));
-        Console.WriteLine("14 payload extraction checks passed");
+        // A large RAW blob crossing the transfer buffer and requiring final padding.
+        byte[] padded=new byte[2*1024*1024+4096];
+        new Random(58).NextBytes(padded.AsSpan(0,padded.Length-17));
+        byte[] blob=padded[..^17];
+        using(var counted=new CountingImageStream(Fixture(0,blob,padded)))
+        using(var output=new MemoryStream())
+        {
+            var result=PayloadReader.Extract(counted,output,"system",padded.Length);
+            if(result.Bytes!=padded.Length||!output.ToArray().SequenceEqual(padded))
+                throw new Exception("Streamed RAW with padding mismatch.");
+        }
+        var dir=Directory.CreateTempSubdirectory("romforge-payload-transaction-");
+        try
+        {
+            string source=Path.Combine(dir.FullName,"payload.bin"),dest=Path.Combine(dir.FullName,"system.img");
+            File.WriteAllBytes(source,Fixture(0,blob,padded,badHash:true));
+            Reject<InvalidDataException>(()=>PayloadReader.ExtractFile(source,dest,"system",padded.Length));
+            if(File.Exists(dest)||dir.EnumerateFiles("*.partial").Any())throw new Exception("Failed RAW extraction published output.");
+        }
+        finally{dir.Delete(true);}
+        Console.WriteLine("17 payload extraction checks passed");
     }
 }
