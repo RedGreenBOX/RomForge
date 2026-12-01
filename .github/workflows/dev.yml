@@ -46,7 +46,8 @@ jobs:
             $output = "gui-out/$rid"
             dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r $rid "-p:Platform=$platform" --self-contained true -o $output
             if (!(Test-Path "$output/RomForge.exe")) { throw "Missing GUI executable for $rid" }
-            ./installer/Copy-Crt.ps1 -Architecture $rid.Substring(4) -Source $output
+            ./installer/Check-Publish.ps1 -Source $output
+            ./installer/Copy-Crt.ps1 -Architecture ($rid.Substring(4)) -Source $output
             if ($rid -eq 'win-x64') { ./installer/Smoke-Gui.ps1 -Source $output }
             $root = (Resolve-Path $output).Path
             Get-ChildItem $root -File -Recurse | Sort-Object FullName | ForEach-Object {

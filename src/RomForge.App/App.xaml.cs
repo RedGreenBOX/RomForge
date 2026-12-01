@@ -23,7 +23,6 @@ public partial class App : Application
         {
             StartupDiagnostics.Write("OnLaunched");
             window = new MainWindow();
-            if (Environment.GetEnvironmentVariable("ROMFORGE_SMOKE_TEST") == "1") window.RunUiSmoke();
             window.Activate();
             StartupDiagnostics.Write("MainWindow.Activated");
             if (Environment.GetEnvironmentVariable("ROMFORGE_SMOKE_TEST") == "1") StartSmokeHeartbeat(window);
@@ -45,7 +44,12 @@ public partial class App : Application
             {
                 ticks++;
                 StartupDiagnostics.Write("SMOKE UI heartbeat "+ticks);
-                if(ticks>=8) { smokeTimer?.Stop(); StartupDiagnostics.Write("SMOKE UI ready"); }
+                if(ticks==4)
+                {
+                    try { main.RunUiSmoke(); }
+                    catch(Exception error) { StartupDiagnostics.Fatal("UI smoke navigation",error); }
+                }
+                if(ticks>=12) { smokeTimer?.Stop(); StartupDiagnostics.Write("SMOKE UI ready"); }
             }
         };
         main.Closed+=(_,_)=>{smokeTimer?.Stop();StartupDiagnostics.Write("SMOKE window closed");};

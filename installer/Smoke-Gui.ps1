@@ -49,7 +49,7 @@ try {
         }
         Start-Sleep -Milliseconds 250
     }
-    if (!$ready) { throw "RomForge did not render a visible window and complete eight UI dispatcher heartbeats within 60 seconds (HWND=$hwnd)" }
+    if (!$ready) { throw "RomForge did not render a visible window and complete twelve UI dispatcher heartbeats within 60 seconds (HWND=$hwnd)" }
     # Close the exact WinUI HWND rather than an arbitrary window chosen by Process.MainWindowHandle.
     if (![RomForgeSmokeNative]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Failed to send WM_CLOSE to the WinUI window' }
     if (!$p.WaitForExit(15000)) { throw 'RomForge failed to close normally' }
