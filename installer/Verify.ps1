@@ -21,6 +21,7 @@ try {
             throw "Installed file hash mismatch: $relative"
         }
     }
+    & (Join-Path $PSScriptRoot 'Smoke-Gui.ps1') -Source $destination
     $uninstaller = Join-Path $destination 'unins000.exe'
     if (!(Test-Path -LiteralPath $uninstaller)) { throw 'Missing uninstaller' }
     $p = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=""$uninstallLog""") -Wait -PassThru

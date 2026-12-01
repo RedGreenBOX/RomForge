@@ -36,7 +36,7 @@ public sealed partial class MainWindow : Window
     private PipelineWindow? pipeline;
     private RecipeEditorWindow? recipeEditor;
     private string activePage="operations";
-    private bool navigating,ready;
+    private bool navigating,ready,initialized;
     private int selectedNavigation;
     private static string ThemePath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RomForge","theme.txt");
     private static readonly Dictionary<int,string> RecipeIds=new()
@@ -47,11 +47,16 @@ public sealed partial class MainWindow : Window
     };
     public MainWindow()
     {
+        StartupDiagnostics.Write("MainWindow.InitializeComponent");
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1120,880));
+        initialized=true;
+        StartupDiagnostics.Write("MainWindow.InitializeControls");
         Category.SelectedIndex=0;
         if(Operation.Items.Count==0)PopulateOperations();
-        ready=true;LoadTheme();Navigation.SelectedIndex=0;
+        LoadTheme();
+        ready=true;Navigation.SelectedIndex=0;
+        try { AppWindow.Resize(new Windows.Graphics.SizeInt32(1120,880)); }
+        catch(Exception error) { StartupDiagnostics.Write("Window resize failed: "+error); }
         VersionLabel.Text="RomForge "+(typeof(MainWindow).Assembly.GetName().Version?.ToString()??"dev")+" · "+System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
         Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
@@ -148,7 +153,7 @@ public sealed partial class MainWindow : Window
     }
     private void CategoryChanged(object sender,SelectionChangedEventArgs e)
     {
-        if(Operation!=null&&OperationHint!=null&&Slot!=null)PopulateOperations();
+        if(initialized)PopulateOperations();
     }
     private void PopulateOperations()
     {
@@ -169,7 +174,7 @@ public sealed partial class MainWindow : Window
     }
     private void OperationChanged(object sender,SelectionChangedEventArgs e)
     {
-        if(!updatingOperations&&OperationHint!=null&&DestinationRow!=null&&Slot!=null)UpdateOperation();
+        if(initialized&&!updatingOperations)UpdateOperation();
     }
     private void UpdateOperation()
     {
