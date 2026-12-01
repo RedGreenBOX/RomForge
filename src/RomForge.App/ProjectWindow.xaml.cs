@@ -19,7 +19,8 @@ public sealed partial class ProjectWindow : UserControl
 
     private readonly Window owner;
     internal bool IsBusy=>running!=null||picking;
-    internal void Shutdown(){closed=true;running?.Cancel();}
+    internal void RequestCancellation()=>running?.Cancel();
+    internal void Shutdown(){closed=true;RequestCancellation();}
     public ProjectWindow(Window owner)
     {
         this.owner=owner;

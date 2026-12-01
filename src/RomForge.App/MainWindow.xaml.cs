@@ -60,6 +60,13 @@ public sealed partial class MainWindow : Window
         try { AppWindow.Resize(new Windows.Graphics.SizeInt32(1120,880)); }
         catch(Exception error) { StartupDiagnostics.Write("Window resize failed: "+error); }
         VersionLabel.Text="RomForge "+(typeof(MainWindow).Assembly.GetName().Version?.ToString()??"dev")+" · "+System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
+        AppWindow.Closing+=(_,e)=>
+        {
+            if(!PageBusy())return;
+            e.Cancel=true;
+            running?.Cancel();wizard?.RequestCancellation();tools?.RequestCancellation();pipeline?.RequestCancellation();
+            NavigationStatus.Text="Дождитесь завершения отмены или закройте диалог выбора файла, затем закройте приложение.";
+        };
         Closed+=(_,_)=>{closed=true;running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
     internal void RunUiSmoke()

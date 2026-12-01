@@ -6,10 +6,11 @@ public sealed record PayloadInventory(ulong Version, uint MinorVersion, uint Blo
 public static partial class PayloadReader
 {
     // Inventory only: no signature verification or installation operations applied.
-    public static PayloadInventory Read(Stream input,int maxManifestBytes=64*1024*1024)
+    public static PayloadInventory Read(Stream input,int maxManifestBytes=64*1024*1024,CancellationToken token=default)
     {
         if(!input.CanSeek || !input.CanRead || input.Position!=0 || maxManifestBytes<1)
             throw new ArgumentException("Seekable payload at position zero required.");
+        token.ThrowIfCancellationRequested();
         Span<byte> h=stackalloc byte[24]; input.ReadExactly(h);
         if(!h[..4].SequenceEqual("CrAU"u8)) throw new InvalidDataException("Invalid payload magic.");
         ulong version=BinaryPrimitives.ReadUInt64BigEndian(h[4..]), len=BinaryPrimitives.ReadUInt64BigEndian(h[12..]);
@@ -19,19 +20,22 @@ public static partial class PayloadReader
         if(offset>input.Length) throw new InvalidDataException("Truncated payload metadata.");
         var manifest=new byte[(int)len]; input.ReadExactly(manifest);
         uint minor=0, block=4096; bool partial=false;
+        bool seenBlock=false,seenMinor=false,seenPartial=false;
         var names=new List<string>(); var unique=new HashSet<string>(StringComparer.Ordinal);
         var reader=new Wire(manifest);
         while(reader.Next(out int field,out int type))
         {
+            token.ThrowIfCancellationRequested();
             switch(field)
             {
-                case 3 when type==0: block=checked((uint)reader.Varint()); break;
-                case 12 when type==0: minor=checked((uint)reader.Varint()); break;
-                case 16 when type==0: partial=reader.Varint()!=0; break;
+                case 3 when type==0: if(seenBlock)throw new InvalidDataException("Duplicate block size.");seenBlock=true;block=checked((uint)reader.Varint()); break;
+                case 12 when type==0: if(seenMinor)throw new InvalidDataException("Duplicate minor version.");seenMinor=true;minor=checked((uint)reader.Varint()); break;
+                case 16 when type==0: if(seenPartial)throw new InvalidDataException("Duplicate partial flag.");seenPartial=true;partial=reader.Varint()!=0; break;
                 case 13 when type==2:
                     var part=new Wire(reader.Bytes()); string? name=null;
                     while(part.Next(out int pf,out int pt))
                     {
+                        token.ThrowIfCancellationRequested();
                         if(pf==1 && pt==2)
                         {
                             if(name!=null) throw new InvalidDataException("Repeated partition name.");

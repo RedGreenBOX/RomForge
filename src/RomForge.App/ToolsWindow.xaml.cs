@@ -17,7 +17,8 @@ public sealed partial class ToolsWindow : UserControl
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
     private readonly Window owner;
     internal bool IsBusy=>running!=null||picking;
-    internal void Shutdown(){closed=true;running?.Cancel();}
+    internal void RequestCancellation()=>running?.Cancel();
+    internal void Shutdown(){closed=true;RequestCancellation();}
     public ToolsWindow(Window owner)
     {
         this.owner=owner;
@@ -34,11 +35,11 @@ public sealed partial class ToolsWindow : UserControl
         ?n:throw new ArgumentException("Введите неотрицательное целое число.");
     private static string Show(object result)
     {
-        string s=JsonSerializer.Serialize(result,Json);return s.Length<=512*1024?s:s[..(512*1024)]+"\n…";
+        string s=JsonSerializer.Serialize(result,Json);return s.Length<=128*1024?s:s[..(128*1024)]+"\n…";
     }
     private async Task Run<T>(Func<CancellationToken,T> work,Action<T> display)
     {
-        if(running!=null||picking)return;
+        if(closed||running!=null||picking)return;
         using var cts=new CancellationTokenSource();running=cts;
         Tabs.IsEnabled=false;CancelButton.IsEnabled=true;Busy.IsActive=true;Status.Text="Выполняется…";
         try
@@ -109,7 +110,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var (image,path)=Node(row);
             if(row.Type==0x4000)await LoadDirectory(image,path);
-            else await Run(t=>ImageBrowser.Inspect(image,path,t),r=>ImageReport.Text=Show(r));
+            else await Run(t=>Show(ImageBrowser.Inspect(image,path,t)),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -118,7 +119,7 @@ public sealed partial class ToolsWindow : UserControl
         try
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите элемент."));
-            await Run(t=>ImageBrowser.Inspect(image,path,t),r=>ImageReport.Text=Show(r));
+            await Run(t=>Show(ImageBrowser.Inspect(image,path,t)),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -128,7 +129,7 @@ public sealed partial class ToolsWindow : UserControl
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите файл."));
             string dest=Required(ExtractPath.Text);
-            await Run(t=>ImageBrowser.Extract(image,path,dest,4L*1024*1024*1024,t),r=>ImageReport.Text=Show(r));
+            await Run(t=>Show(ImageBrowser.Extract(image,path,dest,4L*1024*1024*1024,t)),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }
@@ -192,8 +193,8 @@ public sealed partial class ToolsWindow : UserControl
         {
             var p=CurrentPreview();string source=previewRequest!.Source,path=Required(ConfigOutput.Text);
             var w=workspacePreview;
-            if(w!=null)await Run(t=>WorkspacePatchExecutor.Apply(source,path,w.Recipe,t),r=>ConfigReport.Text=Show(r));
-            else await Run(t=>AndroidTextEditor.Apply(source,path,p.Recipe,t),r=>ConfigReport.Text=Show(r));
+            if(w!=null)await Run(t=>Show(WorkspacePatchExecutor.Apply(source,path,w.Recipe,t)),r=>ConfigReport.Text=r);
+            else await Run(t=>Show(AndroidTextEditor.Apply(source,path,p.Recipe,t)),r=>ConfigReport.Text=r);
         }
         catch(Exception error){Error(error);}
     }

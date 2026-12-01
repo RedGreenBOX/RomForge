@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,7 +23,7 @@ public static partial class PayloadReader
             output.Position!=0||output.Length!=0||maxOutputBytes<0)
             throw new ArgumentException("Empty, seekable read/write output required.");
         token.ThrowIfCancellationRequested();
-        var inventory=Read(input);
+        var inventory=Read(input,token:token);
         if(inventory.MinorVersion!=0||inventory.PartialUpdate)
             throw new NotSupportedException("Only full non-partial OTA payloads are supported.");
         if(inventory.BlockSize>1024*1024) throw new InvalidDataException("Unsupported block size.");
@@ -34,8 +35,8 @@ public static partial class PayloadReader
         while(r.Next(out int f,out int w))
         {
             token.ThrowIfCancellationRequested();
-            if(f==4&&w==0) signaturesOffset=r.Varint();
-            else if(f==5&&w==0) signaturesSize=r.Varint();
+            if(f==4&&w==0){if(signaturesOffset.HasValue)throw new InvalidDataException("Duplicate signature offset.");signaturesOffset=r.Varint();}
+            else if(f==5&&w==0){if(signaturesSize.HasValue)throw new InvalidDataException("Duplicate signature size.");signaturesSize=r.Varint();}
             else if(f==13&&w==2)
             {
                 var bytes=r.Bytes();var nameReader=new Wire(bytes);string? name=null;
@@ -44,7 +45,7 @@ public static partial class PayloadReader
                     if(pf==1&&pw==2)name=new UTF8Encoding(false,true).GetString(nameReader.Bytes());
                     else nameReader.Skip(pw);
                 }
-                if(name==partition) selected=ParsePartition(bytes);
+                if(name==partition) selected=ParsePartition(bytes,token);
             }
             else r.Skip(w);
         }
@@ -73,6 +74,7 @@ public static partial class PayloadReader
             ulong total=0;
             foreach(var e in op.Extents)
             {
+                token.ThrowIfCancellationRequested();
                 if(e.Count==0||e.Start>=blockCount||e.Count>blockCount-e.Start||e.Count>blockCount-total)
                     throw new InvalidDataException("Invalid destination extent.");
                 total+=e.Count;ranges.Add((e.Start,e.Start+e.Count));
@@ -83,19 +85,33 @@ public static partial class PayloadReader
         }
         ulong cursor=0;
         foreach(var range in ranges.OrderBy(x=>x.Start))
-        {if(range.Start!=cursor)throw new InvalidDataException("Overlapping or uncovered destination blocks.");cursor=range.End;}
+        {token.ThrowIfCancellationRequested();if(range.Start!=cursor)throw new InvalidDataException("Overlapping or uncovered destination blocks.");cursor=range.End;}
         if(cursor!=blockCount)throw new InvalidDataException("Incomplete destination coverage.");
         output.SetLength((long)part.Size);
-        var buffer=new byte[1024*1024];
+        const int bufferSize=1024*1024;
+        var buffer=ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
         foreach(var op in part.Operations)
         {
             token.ThrowIfCancellationRequested();
             if(op.Type==6) continue; // Newly extended empty file/stream has zeroed contents.
             input.Position=checked(inventory.DataOffset+(long)op.Offset);
-            var blob=new byte[(int)op.Length];input.ReadExactly(blob);
-            if(!CryptographicOperations.FixedTimeEquals(SHA256.HashData(blob),op.Hash!))
+            int blobLength=(int)op.Length;
+            var blob=ArrayPool<byte>.Shared.Rent(blobLength);
+            try
+            {
+            using var blobHash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            for(int offset=0;offset<blobLength;)
+            {
+                token.ThrowIfCancellationRequested();
+                int n=Math.Min(bufferSize,blobLength-offset);
+                input.ReadExactly(blob.AsSpan(offset,n));
+                blobHash.AppendData(blob,offset,n);offset+=n;
+            }
+            if(!CryptographicOperations.FixedTimeEquals(blobHash.GetHashAndReset(),op.Hash!))
                 throw new InvalidDataException("Operation SHA-256 mismatch.");
-            using var memory=new MemoryStream(blob,false);
+            using var memory=new MemoryStream(blob,0,blobLength,false);
             using Stream decoded=op.Type switch
             {
                 0=>memory,
@@ -111,7 +127,7 @@ public static partial class PayloadReader
                 while(remaining>0)
                 {
                     token.ThrowIfCancellationRequested();
-                    int n=(int)Math.Min((ulong)buffer.Length,remaining);
+                    int n=(int)Math.Min((ulong)bufferSize,remaining);
                     int read=eof?0:decoded.ReadAtLeast(buffer.AsSpan(0,n),n,false);
                     if(read<n)
                     {
@@ -123,15 +139,19 @@ public static partial class PayloadReader
                 }
             }
             if(!eof&&decoded.ReadByte()!=-1)throw new InvalidDataException("Decoded operation too large.");
+            }
+            finally{ArrayPool<byte>.Shared.Return(blob);}
         }
         output.Position=0;
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         int count;
-        while((count=output.Read(buffer))!=0)
+        while((count=output.Read(buffer,0,bufferSize))!=0)
         {token.ThrowIfCancellationRequested();hash.AppendData(buffer,0,count);}
         var digest=hash.GetHashAndReset();
         if(!CryptographicOperations.FixedTimeEquals(digest,part.Hash))throw new InvalidDataException("Partition SHA-256 mismatch.");
         return new(part.Name,(long)part.Size,Convert.ToHexString(digest),part.Operations.Count);
+        }
+        finally{ArrayPool<byte>.Shared.Return(buffer);}
     }
     public static PayloadExtractionResult ExtractFile(string source,string destination,string partition,long maxOutputBytes,
         CancellationToken token=default)
@@ -150,44 +170,46 @@ public static partial class PayloadReader
         }
         finally{if(created)File.Delete(temp);}
     }
-    private static Partition ParsePartition(ReadOnlySpan<byte> bytes)
+    private static Partition ParsePartition(ReadOnlySpan<byte> bytes,CancellationToken token)
     {
         var r=new Wire(bytes);string? name=null;ulong? size=null;byte[]? hash=null;bool old=false;
         var ops=new List<Operation>();
         while(r.Next(out int f,out int w))
         {
-            if(f==1&&w==2)name=new UTF8Encoding(false,true).GetString(r.Bytes());
+            token.ThrowIfCancellationRequested();
+            if(f==1&&w==2){if(name!=null)throw new InvalidDataException("Duplicate partition name.");name=new UTF8Encoding(false,true).GetString(r.Bytes());}
             else if(f==6&&w==2){old=true;r.Bytes();}
             else if(f==7&&w==2)
             {
                 if(size.HasValue||hash!=null)throw new InvalidDataException("Duplicate partition info.");
                 var i=new Wire(r.Bytes());
                 while(i.Next(out int fi,out int wi))
-                {if(fi==1&&wi==0)size=i.Varint();else if(fi==2&&wi==2)hash=i.Bytes().ToArray();else i.Skip(wi);}
+                {if(fi==1&&wi==0){if(size.HasValue)throw new InvalidDataException("Duplicate partition size.");size=i.Varint();}else if(fi==2&&wi==2){if(hash!=null)throw new InvalidDataException("Duplicate partition hash.");hash=i.Bytes().ToArray();}else i.Skip(wi);}
             }
-            else if(f==8&&w==2)ops.Add(ParseOperation(r.Bytes()));
+            else if(f==8&&w==2)ops.Add(ParseOperation(r.Bytes(),token));
             else r.Skip(w);
         }
         if(name==null||size==null||hash?.Length!=32||ops.Count==0)throw new InvalidDataException("Incomplete partition information.");
         return new(name,size.Value,hash,ops,old);
     }
-    private static Operation ParseOperation(ReadOnlySpan<byte> bytes)
+    private static Operation ParseOperation(ReadOnlySpan<byte> bytes,CancellationToken token)
     {
-        var r=new Wire(bytes);ulong? type=null;ulong offset=0,length=0;byte[]? hash=null;var extents=new List<Extent>();
+        var r=new Wire(bytes);ulong? type=null;ulong offset=0,length=0;bool seenOffset=false,seenLength=false;byte[]? hash=null;var extents=new List<Extent>();
         while(r.Next(out int f,out int w))
         {
-            if(f==1&&w==0)type=r.Varint();
-            else if(f==2&&w==0)offset=r.Varint();
-            else if(f==3&&w==0)length=r.Varint();
+            token.ThrowIfCancellationRequested();
+            if(f==1&&w==0){if(type.HasValue)throw new InvalidDataException("Duplicate operation type.");type=r.Varint();}
+            else if(f==2&&w==0){if(seenOffset)throw new InvalidDataException("Duplicate operation offset.");seenOffset=true;offset=r.Varint();}
+            else if(f==3&&w==0){if(seenLength)throw new InvalidDataException("Duplicate operation length.");seenLength=true;length=r.Varint();}
             else if(f==6&&w==2)
             {
                 var e=new Wire(r.Bytes());ulong? start=null,count=null;
                 while(e.Next(out int ef,out int ew))
-                {if(ef==1&&ew==0)start=e.Varint();else if(ef==2&&ew==0)count=e.Varint();else e.Skip(ew);}
+                {if(ef==1&&ew==0){if(start.HasValue)throw new InvalidDataException("Duplicate extent start.");start=e.Varint();}else if(ef==2&&ew==0){if(count.HasValue)throw new InvalidDataException("Duplicate extent count.");count=e.Varint();}else e.Skip(ew);}
                 if(start==null||count==null)throw new InvalidDataException("Incomplete extent.");
                 extents.Add(new(start.Value,count.Value));
             }
-            else if(f==8&&w==2)hash=r.Bytes().ToArray();
+            else if(f==8&&w==2){if(hash!=null)throw new InvalidDataException("Duplicate operation hash.");hash=r.Bytes().ToArray();}
             else if(f is 4 or 5 or 9)throw new NotSupportedException("Source-dependent operations are not supported.");
             else r.Skip(w);
         }

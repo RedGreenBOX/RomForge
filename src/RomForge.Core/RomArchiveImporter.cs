@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -27,11 +28,13 @@ public static class RomArchiveImporter
         var files=new List<ImportedRomFile>();
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total=0;
-        var buffer=new byte[1024*1024];
+        const int bufferSize=1024*1024;
+        byte[]? rented=null;
         bool published=false;
         try
         {
             token.ThrowIfCancellationRequested();
+            var buffer=rented=ArrayPool<byte>.Shared.Rent(bufferSize);
             await using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous);
             byte[] prefix=new byte[12288];
             int n=await input.ReadAtLeastAsync(prefix.AsMemory(),prefix.Length,false,token);
@@ -50,7 +53,7 @@ public static class RomArchiveImporter
                 {
                     while(remaining>0)
                     {
-                        int take=(int)Math.Min(buffer.Length,remaining);
+                        int take=(int)Math.Min(bufferSize,remaining);
                         await stream.ReadExactlyAsync(buffer.AsMemory(0,take),token);
                         hash.AppendData(buffer,0,take);
                         await output.WriteAsync(buffer.AsMemory(0,take),token);remaining-=take;
@@ -110,7 +113,7 @@ public static class RomArchiveImporter
             Directory.Move(staging,destination);published=true;
             return new(destination,files.AsReadOnly());
         }
-        finally{if(!published&&Directory.Exists(staging))Directory.Delete(staging,true);}
+        finally{if(rented!=null)ArrayPool<byte>.Shared.Return(rented);if(!published&&Directory.Exists(staging))Directory.Delete(staging,true);}
     }
     private static bool IsCandidate(string path)
     {

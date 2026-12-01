@@ -29,7 +29,8 @@ public sealed class PipelineWindow : UserControl
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
     private readonly Window owner;
     internal bool IsBusy=>running!=null||picking;
-    internal void Shutdown(){closed=true;running?.Cancel();}
+    internal void RequestCancellation()=>running?.Cancel();
+    internal void Shutdown(){closed=true;RequestCancellation();}
     public PipelineWindow(Window owner)
     {
         this.owner=owner;
@@ -151,7 +152,7 @@ public sealed class PipelineWindow : UserControl
     }
     private async Task Run<T>(Func<CancellationToken,Task<T>> action,Action<T> display)
     {
-        if(running!=null||picking)return;
+        if(closed||running!=null||picking)return;
         using var cts=new CancellationTokenSource();running=cts;SetFormEnabled(false);cancel.IsEnabled=true;
         status.Text="Выполняется…";
         try{var value=await Task.Run(()=>action(cts.Token),cts.Token);if(!closed){display(value);status.Text="Готово. Не для прошивки.";}}

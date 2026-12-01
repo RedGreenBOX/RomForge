@@ -50,13 +50,20 @@ public static class ToolRunner
             process.StandardInput.Close();
             var stdout = DrainAsync(process.StandardOutput, drainCancellation.Token);
             var stderr = DrainAsync(process.StandardError, drainCancellation.Token);
-            pending.Add(stdout);pending.Add(stderr);pending.Add(process.WaitForExitAsync(drainCancellation.Token));
+            var exit=process.WaitForExitAsync(drainCancellation.Token);
+            pending.Add(stdout);pending.Add(stderr);pending.Add(exit);
             // Observe the first failed stream or process wait instead of blocking on exit first.
             while(pending.Count!=0)
             {
                 var finished=await Task.WhenAny(pending).WaitAsync(cancellationToken);
                 pending.Remove(finished);
                 await finished;
+                if(ReferenceEquals(finished,exit)&&pending.Count!=0)
+                {
+                    // A descendant can inherit the pipes after the direct child exits.
+                    await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(15),cancellationToken);
+                    pending.Clear();
+                }
             }
             return new ToolResult(process.ExitCode, await stdout, await stderr);
         }
