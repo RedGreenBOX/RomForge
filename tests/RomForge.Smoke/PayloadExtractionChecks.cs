@@ -9,7 +9,7 @@ internal static class PayloadExtractionChecks
     static byte[] Join(params byte[][] parts)=>parts.SelectMany(x=>x).ToArray();
     static byte[] Num(int f,ulong n)=>Join(V((ulong)f*8),V(n));
     static byte[] Bytes(int f,byte[] data)=>Join(V((ulong)f*8+2),V((ulong)data.Length),data);
-    static byte[] Fixture(ulong type,byte[] blob,byte[] raw,bool badHash=false,bool overlap=false,bool delta=false,bool duplicateBlock=false,bool duplicateType=false)
+    internal static byte[] Fixture(ulong type,byte[] blob,byte[] raw,bool badHash=false,bool overlap=false,bool delta=false,bool duplicateBlock=false,bool duplicateType=false)
     {
         byte[] ext=Join(Num(1,0),Num(2,(ulong)raw.Length/4096));
         byte[] op=Join(Num(1,type),duplicateType?Num(1,type):[],Num(2,0),Num(3,(ulong)blob.Length),Bytes(6,ext),

@@ -41,7 +41,7 @@ public static partial class PayloadReader
                 while(nameReader.Next(out int pf,out int pw))
                 {
                     token.ThrowIfCancellationRequested();
-                    if(pf==1&&pw==2)name=StrictUtf8.GetString(nameReader.Bytes());
+                    if(pf==1&&pw==2)name=PartitionName(nameReader.Bytes());
                     else nameReader.Skip(pw);
                 }
                 if(name==partition) selected=ParsePartition(bytes,token);
@@ -86,6 +86,7 @@ public static partial class PayloadReader
         foreach(var range in ranges.OrderBy(x=>x.Start))
         {token.ThrowIfCancellationRequested();if(range.Start!=cursor)throw new InvalidDataException("Overlapping or uncovered destination blocks.");cursor=range.End;}
         if(cursor!=blockCount)throw new InvalidDataException("Incomplete destination coverage.");
+        token.ThrowIfCancellationRequested();
         output.SetLength((long)part.Size);
         const int bufferSize=1024*1024;
         var buffer=ArrayPool<byte>.Shared.Rent(bufferSize);
@@ -201,26 +202,30 @@ public static partial class PayloadReader
     private static Partition ParsePartition(ReadOnlySpan<byte> bytes,CancellationToken token)
     {
         var r=new Wire(bytes);string? name=null;ulong? size=null;byte[]? hash=null;bool old=false;
-        var ops=new List<Operation>();
+        var ops=new List<Operation>();int extentCount=0;bool seenInfo=false;
         while(r.Next(out int f,out int w))
         {
             token.ThrowIfCancellationRequested();
-            if(f==1&&w==2){if(name!=null)throw new InvalidDataException("Duplicate partition name.");name=StrictUtf8.GetString(r.Bytes());}
+            if(f==1&&w==2){if(name!=null)throw new InvalidDataException("Duplicate partition name.");name=PartitionName(r.Bytes());}
             else if(f==6&&w==2){old=true;r.Bytes();}
             else if(f==7&&w==2)
             {
-                if(size.HasValue||hash!=null)throw new InvalidDataException("Duplicate partition info.");
+                if(seenInfo)throw new InvalidDataException("Duplicate partition info.");seenInfo=true;
                 var i=new Wire(r.Bytes());
                 while(i.Next(out int fi,out int wi))
-                {if(fi==1&&wi==0){if(size.HasValue)throw new InvalidDataException("Duplicate partition size.");size=i.Varint();}else if(fi==2&&wi==2){if(hash!=null)throw new InvalidDataException("Duplicate partition hash.");hash=i.Bytes().ToArray();}else i.Skip(wi);}
+                {token.ThrowIfCancellationRequested();if(fi==1&&wi==0){if(size.HasValue)throw new InvalidDataException("Duplicate partition size.");size=i.Varint();}else if(fi==2&&wi==2){if(hash!=null)throw new InvalidDataException("Duplicate partition hash.");hash=ReadDigest(ref i);}else i.Skip(wi);}
             }
-            else if(f==8&&w==2)ops.Add(ParseOperation(r.Bytes(),token));
+            else if(f==8&&w==2)
+            {
+                if(ops.Count>=262144)throw new InvalidDataException("Payload operation count limit exceeded.");
+                ops.Add(ParseOperation(r.Bytes(),token,ref extentCount));
+            }
             else r.Skip(w);
         }
         if(name==null||size==null||hash?.Length!=32||ops.Count==0)throw new InvalidDataException("Incomplete partition information.");
         return new(name,size.Value,hash,ops,old);
     }
-    private static Operation ParseOperation(ReadOnlySpan<byte> bytes,CancellationToken token)
+    private static Operation ParseOperation(ReadOnlySpan<byte> bytes,CancellationToken token,ref int extentCount)
     {
         var r=new Wire(bytes);ulong? type=null;ulong offset=0,length=0;bool seenOffset=false,seenLength=false;byte[]? hash=null;var extents=new List<Extent>();
         while(r.Next(out int f,out int w))
@@ -233,11 +238,12 @@ public static partial class PayloadReader
             {
                 var e=new Wire(r.Bytes());ulong? start=null,count=null;
                 while(e.Next(out int ef,out int ew))
-                {if(ef==1&&ew==0){if(start.HasValue)throw new InvalidDataException("Duplicate extent start.");start=e.Varint();}else if(ef==2&&ew==0){if(count.HasValue)throw new InvalidDataException("Duplicate extent count.");count=e.Varint();}else e.Skip(ew);}
+                {token.ThrowIfCancellationRequested();if(ef==1&&ew==0){if(start.HasValue)throw new InvalidDataException("Duplicate extent start.");start=e.Varint();}else if(ef==2&&ew==0){if(count.HasValue)throw new InvalidDataException("Duplicate extent count.");count=e.Varint();}else e.Skip(ew);}
                 if(start==null||count==null)throw new InvalidDataException("Incomplete extent.");
-                extents.Add(new(start.Value,count.Value));
+                if(extentCount>=1_000_000)throw new InvalidDataException("Payload extent count limit exceeded.");
+                extentCount++;extents.Add(new(start.Value,count.Value));
             }
-            else if(f==8&&w==2){if(hash!=null)throw new InvalidDataException("Duplicate operation hash.");hash=r.Bytes().ToArray();}
+            else if(f==8&&w==2){if(hash!=null)throw new InvalidDataException("Duplicate operation hash.");hash=ReadDigest(ref r);}
             else if(f is 4 or 5 or 9)throw new NotSupportedException("Source-dependent operations are not supported.");
             else r.Skip(w);
         }

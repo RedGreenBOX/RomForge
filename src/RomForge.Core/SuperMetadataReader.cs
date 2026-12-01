@@ -93,28 +93,33 @@ public static class SuperMetadataReader
         if (covered != data.Length || deviceTable.Count == 0 || groupTable.Count == 0)
             throw new InvalidDataException("Incomplete metadata tables.");
 
-        var devices = new List<SuperDevice>();
+        var devices = new List<SuperDevice>(deviceTable.Count);
+        var deviceNames=new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < deviceTable.Count; index++)
         {
             var row = deviceTable.Row(data, index);
             var device = new SuperDevice(ReadName(row[24..]), U64(row, 16), U64(row, 0),
                 U32(row, 8), U32(row, 12), U32(row, 60));
-            if (device.SizeBytes % SectorSize != 0 || device.FirstLogicalSector > device.SizeBytes / SectorSize ||
+            if (!deviceNames.Add(device.Name)||device.SizeBytes % SectorSize != 0 || device.FirstLogicalSector > device.SizeBytes / SectorSize ||
                 (index == 0 && device.FirstLogicalSector < (ulong)geometry.MetadataRegionEnd / SectorSize))
                 throw new InvalidDataException("Invalid block device geometry.");
             devices.Add(device);
         }
 
-        var groups = new List<SuperGroup>();
+        var groups = new List<SuperGroup>(groupTable.Count);
+        var groupNames=new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < groupTable.Count; index++)
         {
             var row = groupTable.Row(data, index);
-            groups.Add(new SuperGroup(ReadName(row), U64(row, 40), 0, U32(row, 36)));
+            string name=ReadName(row);
+            if(!groupNames.Add(name))throw new InvalidDataException("Duplicate super group name.");
+            groups.Add(new SuperGroup(name, U64(row, 40), 0, U32(row, 36)));
         }
 
         var partitions = new List<SuperPartition>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var usedExtents = new bool[extentTable.Count];
+        var physical=new List<(uint Device,ulong Start,ulong End)>();
         for (var index = 0; index < partitionTable.Count; index++)
         {
             var row = partitionTable.Row(data, index);
@@ -136,6 +141,7 @@ public static class SuperMetadataReader
                 var entry = extentTable.Row(data, position);
                 var extent = new SuperExtent(U64(entry, 0), U32(entry, 8), U64(entry, 12), U32(entry, 20));
                 ValidateExtent(extent, devices);
+                if(extent.Type==0&&extent.Sectors!=0)physical.Add((extent.DeviceIndex,extent.TargetSector,extent.TargetSector+extent.Sectors));
                 bytes = AddBytes(bytes, extent.Sectors * SectorSize);
                 extents.Add(extent);
             }
@@ -145,6 +151,10 @@ public static class SuperMetadataReader
             partitions.Add(new SuperPartition(name, group.Name, U32(row, 36), bytes, extents));
         }
 
+        physical.Sort(static (a,b)=>a.Device==b.Device?a.Start.CompareTo(b.Start):a.Device.CompareTo(b.Device));
+        for(int i=1;i<physical.Count;i++)
+            if(physical[i].Device==physical[i-1].Device&&physical[i].Start<physical[i-1].End)
+                throw new InvalidDataException("Overlapping physical super extents.");
         return new SuperMetadata(slot, backup, major, minor, minor == 2 ? U32(header, 128) : 0,
             geometry, devices, groups, partitions);
     }

@@ -22,7 +22,7 @@ public static class SuperGeometryReader
         var digest=buffer.AsSpan(8,32).ToArray(); buffer.AsSpan(8,32).Clear();
         if(!CryptographicOperations.FixedTimeEquals(digest,SHA256.HashData(buffer.AsSpan(0,52)))) return null;
         uint max=U32(buffer,40), slots=U32(buffer,44), block=U32(buffer,48);
-        if(max==0 || max%512!=0 || slots==0 || block==0 || block%512!=0) return null;
+        if(max==0 || max%512!=0 || max>64*1024*1024 || slots==0 || slots>32 || block==0 || block%512!=0) return null;
         ulong available=(ulong)input.Length-12288ul;
         if((ulong)slots>available/(2ul*max)) return null;
         ulong end=12288ul+2ul*max*slots;

@@ -33,7 +33,6 @@ public static partial class PayloadReader
         input.Position=offset;
         return (version,offset,manifest);
     }
-    private static readonly UTF8Encoding StrictUtf8=new(false,true);
     private static PayloadInventory ParseInventory(ulong version,long offset,ReadOnlySpan<byte> manifest,CancellationToken token)
     {
         uint minor=0, block=4096; bool partial=false;
@@ -45,9 +44,9 @@ public static partial class PayloadReader
             token.ThrowIfCancellationRequested();
             switch(field)
             {
-                case 3 when type==0: if(seenBlock)throw new InvalidDataException("Duplicate block size.");seenBlock=true;block=checked((uint)reader.Varint()); break;
-                case 12 when type==0: if(seenMinor)throw new InvalidDataException("Duplicate minor version.");seenMinor=true;minor=checked((uint)reader.Varint()); break;
-                case 16 when type==0: if(seenPartial)throw new InvalidDataException("Duplicate partial flag.");seenPartial=true;partial=reader.Varint()!=0; break;
+                case 3 when type==0: if(seenBlock)throw new InvalidDataException("Duplicate block size.");seenBlock=true;block=ReadUInt32(ref reader); break;
+                case 12 when type==0: if(seenMinor)throw new InvalidDataException("Duplicate minor version.");seenMinor=true;minor=ReadUInt32(ref reader); break;
+                case 16 when type==0: if(seenPartial)throw new InvalidDataException("Duplicate partial flag.");seenPartial=true;ulong flag=reader.Varint();if(flag>1)throw new InvalidDataException("Invalid partial flag.");partial=flag!=0; break;
                 case 13 when type==2:
                     var part=new Wire(reader.Bytes()); string? name=null;
                     while(part.Next(out int pf,out int pt))
@@ -56,12 +55,13 @@ public static partial class PayloadReader
                         if(pf==1 && pt==2)
                         {
                             if(name!=null) throw new InvalidDataException("Repeated partition name.");
-                            name=StrictUtf8.GetString(part.Bytes());
+                            name=PartitionName(part.Bytes());
                         }
                         else part.Skip(pt);
                     }
                     if(string.IsNullOrEmpty(name) || name.Length>128 || !name.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_') || !unique.Add(name))
                         throw new InvalidDataException("Invalid or duplicate partition name.");
+                    if(names.Count>=4096)throw new InvalidDataException("Payload partition count limit exceeded.");
                     names.Add(name); break;
                 default: reader.Skip(type); break;
             }
@@ -69,6 +69,26 @@ public static partial class PayloadReader
         if(block==0 || block%512!=0 || names.Count==0) throw new InvalidDataException("Invalid manifest inventory.");
         token.ThrowIfCancellationRequested();
         return new(version,minor,block,offset,partial,names.AsReadOnly());
+    }
+    private static uint ReadUInt32(ref Wire reader)
+    {
+        ulong value=reader.Varint();
+        if(value>uint.MaxValue)throw new InvalidDataException("Protobuf uint32 overflow.");
+        return (uint)value;
+    }
+    private static string PartitionName(ReadOnlySpan<byte> bytes)
+    {
+        if(bytes.Length is <1 or >128)throw new InvalidDataException("Invalid partition name length.");
+        foreach(byte b in bytes)
+            if(b is not (>=65 and <=90 or >=97 and <=122 or >=48 and <=57 or 95))
+                throw new InvalidDataException("Invalid partition name.");
+        return Encoding.ASCII.GetString(bytes);
+    }
+    private static byte[] ReadDigest(ref Wire reader)
+    {
+        var bytes=reader.Bytes();
+        if(bytes.Length!=32)throw new InvalidDataException("Invalid SHA-256 field length.");
+        return bytes.ToArray();
     }
     private ref struct Wire(ReadOnlySpan<byte> data)
     {

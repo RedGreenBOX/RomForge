@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 namespace RomForge.Core;
 
@@ -113,8 +114,15 @@ public static partial class SparseConverter
             throw new InvalidDataException("Invalid sparse header.");
         ulong size=(ulong)block*blocks;
         if(size>(ulong)maxOutputBytes) throw new InvalidDataException("Output limit exceeded.");
+        if(input.CanSeek&&(fh-28>input.Length-input.Position||
+            (ulong)chunks>(ulong)(input.Length-input.Position-(fh-28))/(uint)ch))
+            throw new InvalidDataException("Sparse chunk headers exceed source length.");
         input.ReadExactly(new byte[fh-28]);
-        var header=new byte[ch]; var buffer=new byte[1024*1024]; var word=new byte[4];
+        var header=new byte[ch]; var word=new byte[4];
+        const int bufferSize=BinaryImageIO.TransferBufferSize;
+        byte[] buffer=ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
         uint crc=uint.MaxValue; ulong written=0;
         for(uint i=0;i<chunks;i++)
         {
@@ -123,39 +131,46 @@ public static partial class SparseConverter
             ulong bytes=(ulong)n*block;
             if(total<(uint)ch || bytes>size-written) throw new InvalidDataException("Invalid sparse chunk size.");
             ulong data=total-(uint)ch;
+            if(input.CanSeek&&data>(ulong)(input.Length-input.Position))throw new InvalidDataException("Truncated sparse chunk data.");
+            uint pattern=0;
             switch(type)
             {
                 case 0xcac1 when data==bytes: break;
                 case 0xcac2 when data==4:
                     input.ReadExactly(word);
-                    int fillBytes=(int)Math.Min((ulong)buffer.Length,bytes);
-                    uint fill=BitConverter.ToUInt32(word);
+                    int fillBytes=(int)Math.Min((ulong)bufferSize,bytes);
+                    uint fill=BitConverter.ToUInt32(word);pattern=U32(word,0);
                     System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(buffer.AsSpan(0,fillBytes)).Fill(fill);
                     break;
-                case 0xcac3 when data==0: buffer.AsSpan(0,(int)Math.Min((ulong)buffer.Length,bytes)).Clear(); break;
+                case 0xcac3 when data==0: buffer.AsSpan(0,(int)Math.Min((ulong)bufferSize,bytes)).Clear(); break;
                 case 0xcac4 when n==0 && data==4:
                     input.ReadExactly(word);
                     if(U32(word,0)!=~crc) throw new InvalidDataException("Sparse chunk CRC mismatch.");
                     continue;
                 default: throw new InvalidDataException("Invalid or unsupported sparse chunk.");
             }
+            if(type!=0xcac1)crc=UpdateRepeatedWordCrc(crc,pattern,bytes);
             ulong remaining=bytes;
             while(remaining>0)
             {
                 token.ThrowIfCancellationRequested();
-                int take=(int)Math.Min((ulong)buffer.Length,remaining);
+                int take=(int)Math.Min((ulong)bufferSize,remaining);
                 if(type==0xcac1) input.ReadExactly(buffer.AsSpan(0,take));
                 output.Write(buffer,0,take);
-                crc=UpdateCrc(crc,buffer.AsSpan(0,take));
+                if(type==0xcac1)crc=UpdateCrc(crc,buffer.AsSpan(0,take));
                 remaining-=(uint)take; written+=(uint)take;
             }
         }
         if(written!=size || input.ReadByte()!=-1 || (expectedCrc!=0 && expectedCrc!=~crc))
             throw new InvalidDataException("Sparse length, trailing data or checksum mismatch.");
+        token.ThrowIfCancellationRequested();
         return new SparseResult((long)written,~crc,chunks);
+        }
+        finally{ArrayPool<byte>.Shared.Return(buffer);}
     }
     public static SparseResult ExpandFile(string source,string destination,long maxOutputBytes,CancellationToken token=default)
     {
+        token.ThrowIfCancellationRequested();ImageWorkspace.Ordinary(source);
         destination=Path.GetFullPath(destination);
         if(File.Exists(destination)) throw new IOException("Destination already exists.");
         string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";

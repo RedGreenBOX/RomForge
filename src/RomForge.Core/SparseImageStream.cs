@@ -46,6 +46,8 @@ public sealed class SparseImageStream : Stream
             throw new InvalidDataException("Invalid sparse header.");
         ulong logicalSize=(ulong)block*blocks;
         if(logicalSize>(ulong)maxOutputBytes)throw new InvalidDataException("Sparse logical size exceeds limit.");
+        if((ulong)count>(ulong)(sourceLength-fh)/(uint)ch)
+            throw new InvalidDataException("Sparse chunk headers exceed source length.");
         source.Position=fh;
         var index=new List<Chunk>(Math.Min((int)count,4096));
         byte[] buffer=ArrayPool<byte>.Shared.Rent(BufferSize);
