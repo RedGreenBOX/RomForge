@@ -7,6 +7,9 @@
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
+#ifndef CompactOrder
+  #define CompactOrder 0
+#endif
 #if TargetArch == "x64"
   #define AllowedArch "x64os"
 #elif TargetArch == "arm64"
@@ -47,7 +50,11 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+#if CompactOrder == 1
+Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension sortfilesbyname
+#else
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{userprograms}\RomForge"; Filename: "{app}\RomForge.exe"; WorkingDir: "{app}"

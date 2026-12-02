@@ -11,8 +11,11 @@ $destination = Join-Path $testRoot 'app'
 $installLog = Join-Path $testRoot 'install.log'
 $uninstallLog = Join-Path $testRoot 'uninstall.log'
 try {
+    $installTimer = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $installerPath -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=""$destination""","/LOG=""$installLog""") -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+    $installTimer.Stop()
+    Write-Host ("Installation completed in {0:N2} seconds" -f $installTimer.Elapsed.TotalSeconds)
     foreach ($file in Get-ChildItem -LiteralPath $sourcePath -File -Recurse) {
         $relative = [IO.Path]::GetRelativePath($sourcePath, $file.FullName)
         $installed = Join-Path $destination $relative
@@ -27,6 +30,10 @@ try {
     $p = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=""$uninstallLog""") -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Uninstaller exited with $($p.ExitCode)" }
     if (Test-Path -LiteralPath (Join-Path $destination 'RomForge.exe')) { throw 'Application remains after uninstall' }
+    $remaining = @(Get-ChildItem -LiteralPath $sourcePath -File -Recurse | Where-Object {
+        Test-Path -LiteralPath (Join-Path $destination ([IO.Path]::GetRelativePath($sourcePath,$_.FullName)))
+    })
+    if ($remaining.Count -ne 0) { throw "Uninstall left $($remaining.Count) packaged files" }
     Write-Host 'Installer payload verification and uninstall passed.'
 } finally {
     foreach ($log in @($installLog,$uninstallLog)) {

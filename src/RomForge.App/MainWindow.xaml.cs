@@ -211,11 +211,15 @@ public sealed partial class MainWindow : Window
         try
         {
             Operation.Items.Clear();
-            foreach(var choice in Choices.Concat(AdvancedOperations.Choices.Select(c=>(c.Id,c.Category,c.Label))).Where(c=>category<=0||c.Category==category))
-                Operation.Items.Add(new ComboBoxItem{Content=choice.Label,Tag=choice.Id});
             int selected=0;
-            for(int i=0;i<Operation.Items.Count;i++)
-                if(Operation.Items[i] is ComboBoxItem item&&item.Tag is int id&&id==old){selected=i;break;}
+            void Add(int id,int group,string label)
+            {
+                if(category>0&&group!=category)return;
+                if(id==old)selected=Operation.Items.Count;
+                Operation.Items.Add(new ComboBoxItem{Content=label,Tag=id});
+            }
+            foreach(var choice in Choices)Add(choice.Id,choice.Category,choice.Label);
+            foreach(var choice in AdvancedOperations.Choices)Add(choice.Id,choice.Category,choice.Label);
             Operation.SelectedIndex=selected;
         }
         finally{updatingOperations=false;}

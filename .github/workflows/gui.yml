@@ -9,7 +9,7 @@ concurrency:
 jobs:
   publish:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -32,17 +32,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.platform }} --self-contained true -o gui-out
-          if (!(Test-Path gui-out/RomForge.exe)) { throw 'Missing GUI executable' }
-          ./installer/Check-Publish.ps1 -Source gui-out
-          ./installer/Copy-Crt.ps1 -Architecture ('${{ matrix.rid }}'.Substring(4)) -Source gui-out
-          ./installer/Prepare-Publish.ps1 -Source gui-out -Symbols symbols -Report packaging/results.json
-          if ('${{ matrix.rid }}' -eq 'win-x64') { ./installer/Smoke-Gui.ps1 -Source gui-out }
-          $root = (Resolve-Path gui-out).Path
-          Get-ChildItem $root -File -Recurse | Sort-Object FullName | ForEach-Object {
-            $relative = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
-            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
-          } | Set-Content -Encoding utf8 gui-out/SHA256SUMS.txt
+          ./installer/Publish-Gui.ps1 -Rid '${{ matrix.rid }}' -Output gui-out -Symbols symbols -Report packaging/results.json
+          ./installer/Build.ps1 -Architecture ('${{ matrix.rid }}'.Substring(4)) -Source gui-out -Output installers -Version '0.1.0' -Report packaging/compression.json
+          if ('${{ matrix.rid }}' -eq 'win-x64') { ./installer/Verify.ps1 -Installer installers/RomForge-Setup-x64.exe -Source gui-out }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RomForge-installer-${{ matrix.rid }}
+          path: installers/*.exe
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: RomForge-GUI-${{ matrix.rid }}
@@ -58,6 +56,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: RomForge-packaging-${{ matrix.rid }}
-          path: packaging/results.json
+          path: packaging/*.json
           if-no-files-found: error
           retention-days: 30
