@@ -55,11 +55,16 @@ internal static class ReferenceImageChecks
         var device=metadata.Devices.Single() with{SizeBytes=(ulong)super.Length,FirstLogicalSector=2048,AlignmentBytes=1048576};
         byte[] slot=SuperMetadataWriter.Encode(metadata with{Devices=[device],Partitions=[partition]});
         foreach(int at in new[]{12288,13312,14336,15360})slot.CopyTo(super,at);
-        byte[] payload=mixed[..4096];payload.CopyTo(super,1048576);
+        byte[] payload=mixed[..4096];
+        byte[] original=(byte[])payload.Clone();original[0]^=0xff;original[^1]^=0xff;
+        original.CopyTo(super,1048576);
+        File.WriteAllBytes(P(root,"original-partition.img"),original);
         File.WriteAllBytes(P(root,"super-source.img"),super);
         File.WriteAllBytes(P(root,"partition.img"),payload);
         await FixedSuperBuilder.BuildAsync(P(root,"super-source.img"),P(root,"native-super.img"),0,super.Length,
             Hash(super),[new("system_a",P(root,"partition.img"),Hash(payload))]);
+        Check(File.ReadAllBytes(P(root,"super-source.img")).SequenceEqual(super),"Super source changed.");
+        Check(!original.SequenceEqual(payload),"Replacement fixture must differ from original.");
         File.WriteAllBytes(P(root,"avb-raw.img"),mixed);
         Console.WriteLine("Synthetic reference fixtures generated.");
     }
@@ -105,6 +110,17 @@ internal static class ReferenceImageChecks
             var result=AvbVerifier.Verify(P(root,"reference-vbmeta.img"),"system",P(root,"avb-raw.img"),pin,1024*1024);
             Check(result.SignatureStatus=="rsa-signature-matches-pinned-key"&&result.ContentStatus=="digest-matches"&&!result.FlashEnabled,
                 "Reference AVB verification mismatch.");
+            void RejectSignature(Action action)
+            {
+                try{action();}catch(CryptographicException){return;}
+                throw new InvalidDataException("Invalid AVB trust or content accepted.");
+            }
+            string metadata=P(root,"reference-vbmeta.img"),raw=P(root,"avb-raw.img");
+            string wrongPin=(pin[0]=='0'?"1":"0")+pin[1..];
+            RejectSignature(()=>AvbVerifier.Verify(metadata,"system",raw,wrongPin,1024*1024));
+            byte[] altered=File.ReadAllBytes(raw);altered[0]^=1;
+            string changed=P(root,"avb-corrupt.img");File.WriteAllBytes(changed,altered);
+            RejectSignature(()=>AvbVerifier.Verify(metadata,"system",changed,pin,1024*1024));
         }
         else throw new ArgumentException("Unknown reference check.");
         Console.WriteLine("Reference "+kind+" verification passed.");

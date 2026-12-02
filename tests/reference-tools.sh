@@ -16,15 +16,20 @@ case "$kind" in
     mke2fs -q -t ext2 -O none -b 4096 -I 256 -d "$root/source" "$root/reference-ext4.img" 4096
     ;;
   erofs)
-    fsck.erofs --extract "$root/native-erofs.img"
-    fsck.erofs --extract "$root/native-erofs-lz4.img"
+    for image in native-erofs native-erofs-lz4; do
+      fsck.erofs --extract="$root/$image-extracted" "$root/$image.img"
+      for name in repeat mixed small empty; do
+        cmp "$root/source/$name" "$root/$image-extracted/$name"
+      done
+    done
     mkfs.erofs "$root/reference-erofs.img" "$root/source"
     ;;
   sparse|super|avb)
     # Only synthetic fixtures are exposed to the disposable container.
     docker run --rm -v "$root:/fixtures" -w /fixtures archlinux:base bash -euc '
-      pacman -Syu --noconfirm --needed android-tools python openssl
-      pacman -Q android-tools
+      pacman -Syu --noconfirm --needed android-tools python openssl diffutils
+      pacman -Q android-tools diffutils
+      command -v cmp
       case "$1" in
         sparse)
           simg2img native-sparse.img android-expanded.img
@@ -36,6 +41,10 @@ case "$kind" in
           mkdir unpacked
           lpunpack -p system_a native-super.img unpacked
           cmp partition.img unpacked/system_a.img
+          if cmp -s original-partition.img unpacked/system_a.img; then
+            echo "Super replacement did not change partition bytes" >&2
+            exit 1
+          fi
           lpmake --metadata-size 4096 --metadata-slots 2 --device-size 8388608 --group main:8192 --partition system_a:readonly:4096:main --image system_a=partition.img --output reference-super.img
           ;;
         avb)
