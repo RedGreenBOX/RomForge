@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace RomForge.Core;
 
 public sealed record PortProject(int SchemaVersion,string Name,string ProfileFile,string AdapterFile,string BaseDirectory,
-    string DonorDirectory,string StockDirectory,string OutputDirectory,long MaxBytes)
+    string DonorDirectory,string StockDirectory,string OutputDirectory,long MaxBytes,bool AutoFirmware=false,string? FirmwareSha256=null)
 {
     public static PortProject ReadFile(string filename)=>Validate(RecipeJson.Read<PortProject>(filename));
     public static PortProject Validate(PortProject p)
@@ -15,7 +15,9 @@ public sealed record PortProject(int SchemaVersion,string Name,string ProfileFil
                 throw new InvalidDataException("Project paths must be absolute.");
             return Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
         }
-        var result=p with{ProfileFile=Full(p.ProfileFile),AdapterFile=Full(p.AdapterFile),
+        string? firmwarePin=string.IsNullOrWhiteSpace(p.FirmwareSha256)?null:SuperBuildRecipe.Digest(p.FirmwareSha256.Trim());
+        if(!p.AutoFirmware&&firmwarePin!=null)throw new InvalidDataException("Firmware pin requires automatic firmware preparation.");
+        var result=p with{FirmwareSha256=firmwarePin,ProfileFile=Full(p.ProfileFile),AdapterFile=Full(p.AdapterFile),
             BaseDirectory=Full(p.BaseDirectory),DonorDirectory=Full(p.DonorDirectory),
             StockDirectory=Full(p.StockDirectory),OutputDirectory=Full(p.OutputDirectory)};
         var inputs=new[]{result.BaseDirectory,result.DonorDirectory,result.StockDirectory};
@@ -34,7 +36,7 @@ public sealed record PortProject(int SchemaVersion,string Name,string ProfileFil
 
 public sealed record ProjectAnalysis(PortProject Project,string ProfileSha256,string AdapterSha256,PortAnalysis Analysis);
 
-/// <summary>Project configuration and explicit recipe generation, without implicit firmware selection.</summary>
+/// <summary>Project configuration and explicit recipe generation, with optional exact stock firmware preparation.</summary>
 public static class ProjectPlanner
 {
     private static readonly string[] IdentityBlockers=["missing-property","property-mismatch","missing-properties",
@@ -84,9 +86,20 @@ public static class ProjectPlanner
         var (profile,adapter,ph,ah)=ReadInputs(p,token);
         if(ph!=snapshot.ProfileSha256||ah!=snapshot.AdapterSha256)
             throw new InvalidDataException("Profile or adapter changed; analyze again.");
-        // Executor performs its own fresh analysis and verifies all selected image digests.
+        XiaomiFirmwareBundle? firmware=null;
+        if(p.AutoFirmware)
+        {
+            var requirement=XiaomiFirmwareArchive.RequireStock(snapshot.Analysis);
+            string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if(string.IsNullOrWhiteSpace(local))throw new IOException("Local application data path unavailable.");
+            string cache=Path.Combine(local,"RomForge","FirmwareCache");
+            var downloaded=await XiaomiFirmwareDownloader.DownloadAsync(requirement.Codename,requirement.Region,
+                requirement.AndroidMajor,requirement.ExactVersion,cache,p.FirmwareSha256,token);
+            firmware=new(requirement,downloaded);
+        }
+        // Executor performs fresh analysis and checks all selected image and firmware digests.
         return await PortRecipeExecutor.ExecuteAsync(profile,adapter,p.BaseDirectory,p.DonorDirectory,
-            p.StockDirectory,recipe,p.OutputDirectory,token);
+            p.StockDirectory,recipe,p.OutputDirectory,token,firmware);
     }
     private static (PortProfile Profile,PortAdapterPolicy Adapter,string ProfileHash,string AdapterHash)
         ReadInputs(PortProject p,CancellationToken token)

@@ -9,3 +9,5 @@ Additional Compatibility operations infer the exact stock release from stock bui
 Tests: dotnet run --project tests/RomForge.Smoke -c Release -- xiaomi-firmware
 
 Live network and GUI behavior still require validation.
+
+The project wizard offers opt-in automatic exact firmware preparation, persisted in project JSON. It uses the stock source property evidence already collected by PortPlanner (external build.prop or supported system.img), checks it against the device profile and rechecks against fresh stock evidence before staging. The output transaction includes an isolated firmware/ directory with flat regular firmware-update entries, CRC32 and SHA-256 checks and a port-manifest.json firmware inventory. The optional independently trusted archive SHA-256 is persisted in the project; no automatic flashing, protected-partition selection or rollback approval. The firmware counts against the same project size budget. Resume and live network validation remain pending.

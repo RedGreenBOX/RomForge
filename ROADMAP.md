@@ -46,3 +46,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add stock build.prop exact release inference, experimental bounded ZIP transfer, checksum verification and reusable cache, GUI operations and offline tests (CI pending).
 - [ ] Verify actual delivery chain, add resumable transfers and integrate custom ROM requirements and project wizard; independently validate device/rollback/signatures.
+
+- [x] Add opt-in exact stock firmware preparation in the native project wizard, persisted settings, isolated extraction and review manifest (CI and live network pending).
+- [ ] Resume partial transfers, validate delivery and actual firmware compatibility on hardware.

@@ -22,6 +22,15 @@ internal static class XiaomiFirmwareTransferChecks
             string md5=Convert.ToHexString(MD5.HashData(data)),sha=Convert.ToHexString(SHA256.HashData(data));
             var check=await XiaomiFirmwareDownloader.VerifyAsync(path,md5,sha,r.ExactVersion,true);
             if(!check.CacheHit||!check.TrustedSha256Matched||check.FlashApproved)throw new Exception("Verification state mismatch.");
+            string extracted=Path.Combine(dir.FullName,"firmware");
+            var staged=await XiaomiFirmwareArchive.StageAsync(new(r,check),extracted,1024);
+            if(staged.Files.Count!=1||staged.Bytes!=1||staged.FlashApproved||File.ReadAllBytes(Path.Combine(extracted,"example.bin"))[0]!=42)
+                throw new Exception("Firmware staging mismatch.");
+            try{await XiaomiFirmwareArchive.StageAsync(new(r,check with{Sha256=new string('0',64)}),Path.Combine(dir.FullName,"invalid"),1024);throw new Exception("Changed archive accepted.");}
+            catch(InvalidDataException){}
+            if(Directory.Exists(Path.Combine(dir.FullName,"invalid")))throw new Exception("Invalid firmware output published.");
+            try{await XiaomiFirmwareArchive.StageAsync(new(r,check),Path.Combine(dir.FullName,"budget"),0);throw new Exception("Zero extraction budget accepted.");}
+            catch(InvalidDataException){}
             try{await XiaomiFirmwareDownloader.VerifyAsync(path,new string('0',32),sha,r.ExactVersion,false);throw new Exception("Invalid archive accepted.");}
             catch(InvalidDataException){}
         }

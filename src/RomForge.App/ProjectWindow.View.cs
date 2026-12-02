@@ -17,6 +17,8 @@ public sealed partial class ProjectWindow
     private TextBox BasePath = null!;
     private TextBox DonorPath = null!;
     private TextBox StockPath = null!;
+    private CheckBox AutoFirmware = null!;
+    private TextBox FirmwarePin = null!;
     private TextBox OutputPath = null!;
     private TextBox MaxGiB = null!;
     private TextBox ProjectFile = null!;
@@ -176,6 +178,12 @@ public sealed partial class ProjectWindow
         element29.Tag = "stock";
         element26.Children.Add(element29);
         element9.Children.Add(element26);
+        AutoFirmware = new CheckBox();
+        AutoFirmware.Content = "Автоматически найти, скачать и подготовить Xiaomi FW";
+        element9.Children.Add(AutoFirmware);
+        FirmwarePin = new TextBox();
+        FirmwarePin.Header = "Доверенный SHA-256 архива FW (необязательно)";
+        element9.Children.Add(FirmwarePin);
         OutputPath = new TextBox();
         OutputPath.Header = "Новая папка результата";
         element9.Children.Add(OutputPath);

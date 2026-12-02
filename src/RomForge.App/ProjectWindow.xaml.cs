@@ -39,7 +39,7 @@ public sealed partial class ProjectWindow : UserControl
         if(!long.TryParse(MaxGiB.Text,NumberStyles.None,CultureInfo.InvariantCulture,out long gib)||gib is <1 or >1024)
             throw new ArgumentException("Лимит: целое число от 1 до 1024 ГиБ.");
         return PortProject.Validate(new(1,ProjectName.Text.Trim(),ProfilePath.Text.Trim(),AdapterPath.Text.Trim(),
-            BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024)));
+            BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024),AutoFirmware.IsChecked==true,FirmwarePin.Text.Trim()));
     }
     private string[] Selected()=>Candidates.SelectedItems.OfType<CandidateRow>().Select(x=>x.Partition).ToArray();
     private ProjectAnalysis CurrentAnalysis()
@@ -105,6 +105,7 @@ public sealed partial class ProjectWindow : UserControl
                 throw new InvalidDataException("GUI принимает лимиты в целых ГиБ до 1024.");
             ProjectName.Text=p.Name;ProfilePath.Text=p.ProfileFile;AdapterPath.Text=p.AdapterFile;
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
+            AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
             ProjectFile.Text=file.Path;snapshot=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
@@ -162,7 +163,11 @@ public sealed partial class ProjectWindow : UserControl
         {
             try
             {
-                Review.Text=ReportOutput.PreviewOnly(ProjectPlanner.CreateRecipe(CurrentAnalysis(),Selected()));
+                var current=CurrentAnalysis();
+                var recipe=ProjectPlanner.CreateRecipe(current,Selected());
+                Review.Text=current.Project.AutoFirmware
+                    ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),flashApproved=false})
+                    :ReportOutput.PreviewOnly(recipe);
                 ShowStep(3);Status.Text="Проверьте рецепт";
             }
             catch(Exception error){Status.Text=error.Message;}
@@ -177,19 +182,20 @@ public sealed partial class ProjectWindow : UserControl
                 Status.Text="Анализ источников…";
                 var result=await Task.Run(()=>ProjectPlanner.AnalyzeAsync(p,cts.Token),cts.Token);
                 if(closed)return;
+                string firmwareSummary=p.AutoFirmware?" FW: "+XiaomiFirmwareArchive.RequireStock(result.Analysis).ExactVersion+".":"";
                 snapshot=result;
                 var rows=result.Analysis.Candidates.Where(ProjectPlanner.Eligible).Select(c=>
                     new CandidateRow(c.Partition,$"{c.Partition}  ·  {c.Role}  ·  {c.Image!.Bytes/(1024d*1024):F1} МиБ  ·  {c.Image.Kind}",c.Image.Bytes)).ToArray();
                 Candidates.ItemsSource=rows;
                 AnalysisSummary.Text=$"Устройство: {result.Analysis.Profile.Codename}. Доступно для выбора: {rows.Length}. "+
-                    (ProjectPlanner.CanPrepare(result)?"Выберите разделы вручную.":"Необходимо устранить ошибки идентификации источников.");
+                    (ProjectPlanner.CanPrepare(result)?"Выберите разделы вручную.":"Необходимо устранить ошибки идентификации источников.")+firmwareSummary;
                 Issues.Text=string.Join("\n",result.Analysis.Issues.Select(i=>$"{i.Code}: {i.Message}").Concat(
                     result.Analysis.Candidates.Where(c=>!ProjectPlanner.Eligible(c)).Select(c=>$"{c.Partition} [{c.Role}/{c.Status}]: {c.Reason}")));
                 ShowStep(2);Status.Text="Анализ завершён";
             }
             else
             {
-                var current=CurrentAnalysis();var selected=Selected();Status.Text="Подготовка рабочего комплекта…";
+                var current=CurrentAnalysis();var selected=Selected();Status.Text=current.Project.AutoFirmware?"Поиск, загрузка FW и подготовка комплекта…":"Подготовка рабочего комплекта…";
                 var result=await Task.Run(async()=>ReportOutput.PreviewOnly((await ProjectPlanner.ExecuteAsync(current,selected,cts.Token))!,cts.Token),cts.Token);
                 if(closed)return;
                 Review.Text=result;executed=true;

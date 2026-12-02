@@ -11,13 +11,13 @@ public sealed record PortExecutionRecipe(int SchemaVersion,string Codename,long 
 }
 public sealed record StagedPortPartition(string Partition,string Role,string File,long Bytes,string Sha256,ImageKind Kind);
 public sealed record PortExecutionResult(string Status,bool FlashEnabled,string Directory,string Codename,
-    long Bytes,IReadOnlyList<StagedPortPartition> Partitions,IReadOnlyList<PortIssue> Issues);
+    long Bytes,IReadOnlyList<StagedPortPartition> Partitions,IReadOnlyList<PortIssue> Issues,StagedFirmwarePackage? Firmware=null);
 
 /// <summary>Builds an offline review workspace from explicit, hash-pinned OS partition selections.</summary>
 public static class PortRecipeExecutor
 {
     public static async Task<PortExecutionResult> ExecuteAsync(PortProfile profile,PortAdapterPolicy adapter,
-        string baseDir,string donorDir,string stockDir,PortExecutionRecipe recipe,string output,CancellationToken token=default)
+        string baseDir,string donorDir,string stockDir,PortExecutionRecipe recipe,string output,CancellationToken token=default,XiaomiFirmwareBundle? firmware=null)
     {
         if(recipe.SchemaVersion!=1||recipe.Codename!=profile.Codename||recipe.MaxBytes<=0||
             recipe.Partitions==null||recipe.Partitions.Count is <1 or >128)
@@ -28,6 +28,8 @@ public static class PortRecipeExecutor
             "stock-version","empty-source","required-image"};
         if(analysis.Issues.Any(x=>invalid.Contains(x.Code,StringComparer.Ordinal)))
             throw new InvalidDataException("Source identity or required-partition checks failed; run port-adapt first.");
+        if(firmware!=null&&XiaomiFirmwareArchive.RequireStock(analysis)!=firmware.Requirement)
+            throw new InvalidDataException("Stock firmware requirement changed; analyze again.");
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var jobs=new List<(PortSelection Selection,PortImage Image,string Source)>();
         var candidates=analysis.Candidates.ToDictionary(c=>c.Partition,StringComparer.OrdinalIgnoreCase);
@@ -119,7 +121,13 @@ public static class PortRecipeExecutor
                 }
                 rows.Add(new(job.Selection.Partition,job.Selection.Role,"partitions/"+name,job.Image.Bytes,job.Image.Sha256,job.Image.Kind));
             }
-            var result=new PortExecutionResult("REVIEW_WORKSPACE",false,output,profile.Codename,total,rows.AsReadOnly(),analysis.Issues);
+            StagedFirmwarePackage? firmwarePackage=null;
+            if(firmware!=null)
+            {
+                firmwarePackage=await XiaomiFirmwareArchive.StageAsync(firmware,Path.Combine(stage,"firmware"),recipe.MaxBytes-total,token);
+                total+=firmwarePackage.Bytes;
+            }
+            var result=new PortExecutionResult("REVIEW_WORKSPACE",false,output,profile.Codename,total,rows.AsReadOnly(),analysis.Issues,firmwarePackage);
             using(var file=File.Create(Path.Combine(stage,"port-manifest.json")))
                 JsonSerializer.Serialize(file,result,RecipeJson.Options);
             token.ThrowIfCancellationRequested();Directory.Move(stage,output);return result;
