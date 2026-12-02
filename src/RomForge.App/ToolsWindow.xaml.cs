@@ -82,16 +82,26 @@ public sealed partial class ToolsWindow : UserControl
     private async void Browse(object sender,RoutedEventArgs e)
     {
         if(operation.IsRunning||picking||sender is not Button b)return;
+        string? selected=null;string? tag=b.Tag as string;
         picking=true;Tabs.IsEnabled=false;
         try
         {
             var picker=new FileOpenPicker();picker.FileTypeFilter.Add("*");
             WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
             var file=await picker.PickSingleFileAsync();
-            if(file!=null&&!closed)((b.Tag as string) switch{"image"=>ImagePath,"config"=>ConfigPath,_=>SuperPath}).Text=file.Path;
+            if(file!=null&&!closed)
+            {
+                selected=file.Path;
+                (tag switch{"image"=>ImagePath,"config"=>ConfigPath,_=>SuperPath}).Text=selected;
+            }
         }
         catch(Exception error){Error(error);}
         finally{picking=false;if(!closed)Tabs.IsEnabled=true;}
+        if(selected!=null&&!closed)
+        {
+            if(tag=="image"){VirtualPath.Text="/";ListImage(sender,e);}
+            else if(tag=="super")LoadSuper(sender,e);
+        }
     }
     private async Task LoadDirectory(string image,string path)
     {
@@ -175,7 +185,24 @@ public sealed partial class ToolsWindow : UserControl
         try
         {
             var (image,path)=Node(ImageEntries.SelectedItem as FileRow??throw new InvalidOperationException("Выберите файл."));
-            string dest=Required(ExtractPath.Text);
+            string dest=ExtractPath.Text.Trim();
+            if(dest.Length==0)
+            {
+                if(closed||operation.IsRunning||picking)return;
+                picking=true;Tabs.IsEnabled=false;
+                try
+                {
+                    // Use a folder picker to preserve the original filename and avoid a precreated output file.
+                    var folderPicker=new FolderPicker();folderPicker.FileTypeFilter.Add("*");
+                    WinRT.Interop.InitializeWithWindow.Initialize(folderPicker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
+                    var folder=await folderPicker.PickSingleFolderAsync();if(folder==null||closed)return;
+                    string name=Path.GetFileName(path);
+                    if(string.IsNullOrWhiteSpace(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
+                        throw new InvalidDataException("Укажите безопасное имя выходного файла вручную.");
+                    dest=Path.Combine(folder.Path,name);ExtractPath.Text=dest;
+                }
+                finally{picking=false;if(!closed)Tabs.IsEnabled=true;}
+            }
             await Run(t=>Show(Browser(image,t).Extract(path,dest,4L*1024*1024*1024,t),t),r=>ImageReport.Text=r);
         }
         catch(Exception error){Error(error);}

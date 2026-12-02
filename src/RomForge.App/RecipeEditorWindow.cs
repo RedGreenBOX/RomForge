@@ -38,11 +38,11 @@ internal sealed class RecipeEditorWindow : UserControl
         root.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var top=new StackPanel{Spacing=8};
         top.Children.Add(new TextBlock{Text="Редактор рецептов",FontSize=28,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold});
-        top.Children.Add(new TextBlock{Text="Заполните поля формы. Сохранение создаёт новый файл, не изменяя исходный рецепт.",TextWrapping=TextWrapping.Wrap});
+        top.Children.Add(new TextBlock{Text="Измените нужные параметры. Исходный файл останется без изменений.",TextWrapping=TextWrapping.Wrap});
         foreach(var d in RecipeEditorCatalog.All)templates.Items.Add(new ComboBoxItem{Content=d.Title,Tag=d.Id});
         templates.SelectedIndex=RecipeEditorCatalog.All.ToList().FindIndex(x=>x.Id==id);
         templates.IsEnabled=false;
-        top.Children.Add(templates);
+        top.Children.Add(new TextBlock{Text=definition.Title,FontSize=18,TextWrapping=TextWrapping.Wrap});
         var commands=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         var open=new Button{Content="Открыть рецепт…"};
         var example=new Button{Content="Загрузить пример"};
@@ -52,6 +52,7 @@ internal sealed class RecipeEditorWindow : UserControl
         scroll=new ScrollViewer{Content=form,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);root.Children.Add(scroll);
         var bottom=new StackPanel{Spacing=8};outputName.Text=id+"-new.json";bottom.Children.Add(outputName);bottom.Children.Add(status);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
+        UiResources.ApplyStyle(save,"AccentButtonStyle");
         var cancel=new Button{Content="Закрыть"};buttons.Children.Add(save);buttons.Children.Add(cancel);bottom.Children.Add(buttons);Grid.SetRow(bottom,2);root.Children.Add(bottom);
         Content=root;
         open.Click+=async(_,_)=>await Open();

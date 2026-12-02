@@ -58,14 +58,14 @@ public sealed partial class ToolsWindow
         element4.Height = GridLength.Auto;
         element1.RowDefinitions.Add(element4);
         var element5 = new TextBlock();
-        element5.Text = "Инструменты образов";
+        element5.Text = "Образы и файлы";
         element5.FontSize = 28;
         element5.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         element1.Children.Add(element5);
         Tabs = new Pivot();
         Grid.SetRow(Tabs, 1);
         var element6 = new PivotItem();
-        element6.Header = "Файлы IMG";
+        element6.Header = "Просмотр файлов";
         var element7 = new Grid();
         element7.RowSpacing = 8;
         var element8 = new RowDefinition();
@@ -81,7 +81,7 @@ public sealed partial class ToolsWindow
         element11.Height = GridLength.Auto;
         element7.RowDefinitions.Add(element11);
         var element12 = new RowDefinition();
-        element12.Height = new GridLength(160);
+        element12.Height = GridLength.Auto;
         element7.RowDefinitions.Add(element12);
         var element13 = new Grid();
         element13.ColumnSpacing = 8;
@@ -92,7 +92,7 @@ public sealed partial class ToolsWindow
         element15.Width = GridLength.Auto;
         element13.ColumnDefinitions.Add(element15);
         ImagePath = new TextBox();
-        ImagePath.Header = "RAW / Sparse EROFS / EXT4";
+        ImagePath.Header = "Образ IMG (EROFS / EXT4)";
         element13.Children.Add(ImagePath);
         var element16 = new Button();
         Grid.SetColumn(element16, 1);
@@ -123,6 +123,7 @@ public sealed partial class ToolsWindow
         var element22 = new Button();
         Grid.SetColumn(element22, 1);
         element22.Content = "Открыть";
+        UiResources.ApplyStyle(element22,"AccentButtonStyle");
         element22.VerticalAlignment = VerticalAlignment.Bottom;
         element17.Children.Add(element22);
         var element23 = new Button();
@@ -163,7 +164,7 @@ public sealed partial class ToolsWindow
         element27.Width = GridLength.Auto;
         element25.ColumnDefinitions.Add(element27);
         ExtractPath = new TextBox();
-        ExtractPath.Header = "Новый файл назначения (до 4 ГиБ)";
+        ExtractPath.Header = "Путь сохранения (можно оставить пустым)";
         element25.Children.Add(ExtractPath);
         var element28 = new Button();
         Grid.SetColumn(element28, 1);
@@ -172,16 +173,17 @@ public sealed partial class ToolsWindow
         element25.Children.Add(element28);
         element7.Children.Add(element25);
         ImageReport = new TextBox();
-        Grid.SetRow(ImageReport, 4);
+        ImageReport.MaxHeight=180;
         ImageReport.IsReadOnly = true;
         ImageReport.AcceptsReturn = true;
         ImageReport.TextWrapping = TextWrapping.Wrap;
         ScrollViewer.SetVerticalScrollBarVisibility(ImageReport, ScrollBarVisibility.Auto);
-        element7.Children.Add(ImageReport);
+        var imageDetails=new Expander{Header="Сведения о выбранном файле",Content=ImageReport,HorizontalAlignment=HorizontalAlignment.Stretch};
+        Grid.SetRow(imageDetails,4);element7.Children.Add(imageDetails);
         element6.Content = element7;
         Tabs.Items.Add(element6);
         var element29 = new PivotItem();
-        element29.Header = "Build.prop / Fstab";
+        element29.Header = "Настройки Android";
         var element30 = new Grid();
         element30.RowSpacing = 8;
         var element31 = new RowDefinition();
@@ -290,6 +292,7 @@ public sealed partial class ToolsWindow
         var element54 = new Button();
         Grid.SetColumn(element54, 2);
         element54.Content = "Предпросмотр";
+        UiResources.ApplyStyle(element54,"AccentButtonStyle");
         element54.VerticalAlignment = VerticalAlignment.Bottom;
         element50.Children.Add(element54);
         element30.Children.Add(element50);
@@ -329,7 +332,7 @@ public sealed partial class ToolsWindow
         element29.Content = element30;
         Tabs.Items.Add(element29);
         var element61 = new PivotItem();
-        element61.Header = "Разметка Super";
+        element61.Header = "Разделы Super";
         var element62 = new Grid();
         element62.RowSpacing = 8;
         var element63 = new RowDefinition();
@@ -378,6 +381,7 @@ public sealed partial class ToolsWindow
         var element74 = new Button();
         Grid.SetColumn(element74, 3);
         element74.Content = "Загрузить";
+        UiResources.ApplyStyle(element74,"AccentButtonStyle");
         element74.VerticalAlignment = VerticalAlignment.Bottom;
         element68.Children.Add(element74);
         element62.Children.Add(element68);
@@ -526,7 +530,7 @@ public sealed partial class ToolsWindow
         element97.Children.Add(Busy);
         Status = new TextBlock();
         Grid.SetColumn(Status, 2);
-        Status.Text = "Только экспериментальная обработка. Без прошивки.";
+        Status.Text = "Выберите образ или файл для работы."
         Status.TextWrapping = TextWrapping.Wrap;
         Status.VerticalAlignment = VerticalAlignment.Center;
         element97.Children.Add(Status);

@@ -87,6 +87,11 @@ public sealed partial class MainWindow : Window
         if(!visited.SetEquals(expectedIds))throw new InvalidOperationException("Missing operation forms: "+string.Join(",",expectedIds.Except(visited)));
         Navigation.SelectedIndex=1;
         Category.SelectedIndex=0;
+        ToolSearch.Text="__no_such_operation__";
+        if(Operation.Items.Count!=0||RunButton.IsEnabled)throw new InvalidOperationException("Empty tool search failed.");
+        ToolSearch.Text="Super";
+        if(Operation.Items.Count==0||Operation.Items.OfType<ComboBoxItem>().Any(item=>!((string)item.Content).Contains("Super",StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Tool search failed.");
+        ToolSearch.Text="";
         Operation.SelectedIndex=0;
         foreach(int index in new[]{0,2,3,4,1,0})
         {
@@ -205,9 +210,14 @@ public sealed partial class MainWindow : Window
     {
         if(initialized)PopulateOperations();
     }
+    private void ToolSearchChanged(object sender,TextChangedEventArgs e)
+    {
+        if(initialized&&!operation.IsRunning&&!picking)PopulateOperations();
+    }
     private void PopulateOperations()
     {
         int old=SelectedKind, category=Category.SelectedIndex;
+        string query=ToolSearch.Text.Trim();
         updatingOperations=true;
         try
         {
@@ -216,12 +226,13 @@ public sealed partial class MainWindow : Window
             void Add(int id,int group,string label)
             {
                 if(category>0&&group!=category)return;
+                if(query.Length!=0&&!label.Contains(query,StringComparison.OrdinalIgnoreCase))return;
                 if(id==old)selected=Operation.Items.Count;
                 Operation.Items.Add(new ComboBoxItem{Content=label,Tag=id});
             }
             foreach(var choice in Choices)Add(choice.Id,choice.Category,choice.Label);
             foreach(var choice in AdvancedOperations.Choices)Add(choice.Id,choice.Category,choice.Label);
-            Operation.SelectedIndex=selected;
+            Operation.SelectedIndex=Operation.Items.Count==0?-1:selected;
         }
         finally{updatingOperations=false;}
         UpdateOperation();
@@ -233,7 +244,16 @@ public sealed partial class MainWindow : Window
     private void UpdateOperation()
     {
         int n=SelectedKind;
-        if(n<0||AdvancedFields==null||SourceRow==null||EditRecipeButton==null)return;
+        if(AdvancedFields==null||SourceRow==null||EditRecipeButton==null)return;
+        if(n<0)
+        {
+            previousOperation=-1;
+            SourceRow.Visibility=RecipeRow.Visibility=DestinationRow.Visibility=LimitsRow.Visibility=
+                AdvancedFields.Visibility=EditRecipeButton.Visibility=Visibility.Collapsed;
+            OperationHint.Text="Ничего не найдено. Измените запрос или выберите другую категорию.";
+            RunButton.IsEnabled=false;return;
+        }
+        RunButton.IsEnabled=!operation.IsRunning&&!picking;
         EditRecipeButton.Visibility=RecipeIds.ContainsKey(n)?Visibility.Visible:Visibility.Collapsed;
         bool changed=previousOperation!=n;
         if(changed)
@@ -429,7 +449,7 @@ public sealed partial class MainWindow : Window
     private void RefreshButtons()
     {
         bool idle=!operation.IsRunning&&!picking;
-        InputForm.IsEnabled=idle;RunButton.IsEnabled=idle;SaveReportButton.IsEnabled=idle&&fullReport!=null;
+        InputForm.IsEnabled=idle;RunButton.IsEnabled=idle&&SelectedKind>=0;SaveReportButton.IsEnabled=idle&&fullReport!=null;
         CancelButton.IsEnabled=operation.CanCancel;Busy.IsActive=operation.IsRunning;
     }
     private void Cancel(object sender,RoutedEventArgs e)
@@ -438,6 +458,7 @@ public sealed partial class MainWindow : Window
     {
         if(closed||operation.IsRunning||picking)return;
         int kind=SelectedKind;
+        if(kind<0)return;
         var fields=extraFields.ToDictionary(x=>x.Key,x=>x.Value.Text,StringComparer.Ordinal);
         if(kind==42)fields["replacements"]=string.Join("\n",replacementRows.Select(r=>r.Name.Text.Trim()+"\t"+r.Image.Text.Trim()+"\t"+r.Hash.Text.Trim()));
         var request=new OperationRequest(kind,Source.Text.Trim(),Destination.Text.Trim(),Recipe.Text.Trim(),Budget.Text.Trim(),Slot.Text.Trim());

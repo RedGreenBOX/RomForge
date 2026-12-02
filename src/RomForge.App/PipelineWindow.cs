@@ -8,7 +8,9 @@ namespace RomForge.App;
 /// <summary>Native editor for tool registry and explicit multi-partition pipeline drafts.</summary>
 public sealed class PipelineWindow : UserControl
 {
-    private readonly StackPanel form=new(){Spacing=8};
+    private readonly StackPanel form=new(){Spacing=12};
+    private StackPanel section=null!;
+    private readonly ScrollViewer scroll;
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
     private readonly TextBox report=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.NoWrap,MinHeight=180,MaxHeight=320};
     private readonly Button cancel=new(){Content="Отмена",IsEnabled=false};
@@ -40,12 +42,12 @@ public sealed class PipelineWindow : UserControl
         root.RowDefinitions.Add(new(){Height=GridLength.Auto});
         root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         root.RowDefinitions.Add(new(){Height=GridLength.Auto});
-        root.Children.Add(new TextBlock{Text="Менеджер инструментов и сборка Super",FontSize=26});
-        var scroll=new ScrollViewer{Content=form};Grid.SetRow(scroll,1);root.Children.Add(scroll);
+        root.Children.Add(new TextBlock{Text="Сборка образов",FontSize=28,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold});
+        scroll=new ScrollViewer{Content=form,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);root.Children.Add(scroll);
         var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12};
         bottom.Children.Add(cancel);bottom.Children.Add(status);Grid.SetRow(bottom,2);root.Children.Add(bottom);
         Content=root;cancel.Click+=(_,_)=>{if(!operation.IsRunning)return;cancel.IsEnabled=false;status.Text="Запрошена отмена…";operation.Cancel();};
-        Heading("1. Реестр внешних инструментов");
+        Section("Внешние инструменты (необязательно)",false);
         foreach(string id in new[]{"mkfs.erofs","mke2fs","e2fsdroid"})
         {
             var exe=Field(id+" — абсолютный путь EXE");var hash=Field("Ожидаемый SHA-256 (из доверенного источника)");
@@ -55,47 +57,53 @@ public sealed class PipelineWindow : UserControl
         AsyncButton("Загрузить реестр",LoadRegistry);
         AsyncButton("Проверить SHA-256",()=>{var registry=Registry();return Run(t=>Task.FromResult(registry.Verify(t)),Show);});
         AsyncButton("Сохранить новый реестр",SaveRegistry);
-        Heading("2. Исходный Super и лимиты");
+        Section("1. Исходный образ",true);
         super=Field("RAW Super");AsyncButton("Выбрать Super",()=>Pick(super,false));
         slot=Field("Слот","0");superLimit=Field("Лимит Super, ГиБ","32");reserve=Field("Резерв, МиБ","1024");
         total=Field("Суммарный лимит содержимого, ГиБ","32");
-        form.Children.Add(parallelPartitions);
-        Heading("3. Разделы для пересборки");
+        section.Children.Add(parallelPartitions);
+        Section("2. Разделы для пересборки",true);
         partition=Field("Точное имя раздела (например system_a)");
         workspace=Field("Папка рабочей области");AsyncButton("Выбрать workspace",()=>Pick(workspace,true));
-        mount=Field("Точка монтирования","/system");form.Children.Add(backend);form.Children.Add(format);form.Children.Add(compression);
-        form.Children.Add(metadataChecksums);form.Children.Add(wideDescriptors);form.Children.Add(sparseFiles);form.Children.Add(compactIndexes);form.Children.Add(inlineTails);
+        mount=Field("Точка монтирования","/system");section.Children.Add(backend);section.Children.Add(format);section.Children.Add(compression);
+        var options=new StackPanel{Spacing=6};
+        options.Children.Add(metadataChecksums);options.Children.Add(wideDescriptors);options.Children.Add(sparseFiles);options.Children.Add(compactIndexes);options.Children.Add(inlineTails);
+        section.Children.Add(new Expander{Header="Параметры файловой системы",Content=options,HorizontalAlignment=HorizontalAlignment.Stretch});
         contentLimit=Field("Лимит содержимого, ГиБ","8");imageLimit=Field("Лимит образа, МиБ","4096");
         patch=Field("Необязательный JSON-рецепт workspace-patch");
-        Button("Добавить раздел",()=>Try(AddJob));form.Children.Add(list);
+        Button("Добавить раздел",()=>Try(AddJob));section.Children.Add(list);
         Button("Удалить выбранный раздел",()=>Try(()=>{if(list.SelectedItem is PipelineJobDraft j){jobs.Remove(j);RefreshJobs();}}));
-        Heading("4. Предпросмотр, экспорт и запуск");
+        Section("3. Результат",true);
         recipePath=Field("Новый JSON-файл Pipeline-рецепта");
-        output=Field("Новая выходная папка");
+        output=Field("Новая выходная папка");AsyncButton("Выбрать папку результата",()=>Pick(output,true,true));
         AsyncButton("Сформировать предпросмотр",()=>Generate(false,false));
         AsyncButton("Сохранить новый рецепт",()=>Generate(true,false));
         AsyncButton("Собрать экспериментальный Super",()=>Generate(false,true));
-        form.Children.Add(report);status.Text="Укажите проверенные инструменты и рабочие области.";
+        section.Children.Add(new Expander{Header="Технический отчёт",Content=report,HorizontalAlignment=HorizontalAlignment.Stretch});status.Text="Выберите исходный Super и добавьте разделы. Внешние инструменты нужны только для внешнего сборщика.";
     }
     private void SetFormEnabled(bool enabled)
     {
-        foreach(var child in form.Children)
-            if(child is Control control)control.IsEnabled=enabled;
+        scroll.IsEnabled=enabled;
     }
-    private void Heading(string text)=>form.Children.Add(new TextBlock{Text=text,FontSize=18,Margin=new Thickness(0,12,0,0)});
+    private void Section(string title,bool expanded)
+    {
+        section=new StackPanel{Spacing=8,Padding=new Thickness(4)};
+        form.Children.Add(new Expander{Header=title,Content=section,IsExpanded=expanded,HorizontalAlignment=HorizontalAlignment.Stretch});
+    }
     private TextBox Field(string header,string value="")
-    {var t=new TextBox{Header=header,Text=value};form.Children.Add(t);return t;}
+    {var t=new TextBox{Header=header,Text=value};section.Children.Add(t);return t;}
     private void Button(string label,Action action)
-    {var b=new Button{Content=label};b.Click+=(_,_)=>{if(!operation.IsRunning&&!picking)action();};form.Children.Add(b);}
+    {var b=new Button{Content=label};b.Click+=(_,_)=>{if(!operation.IsRunning&&!picking)action();};section.Children.Add(b);}
     private void AsyncButton(string label,Func<Task> action)
     {
         var b=new Button{Content=label};
+        if(label=="Собрать экспериментальный Super")UiResources.ApplyStyle(b,"AccentButtonStyle");
         b.Click+=async(_,_)=>
         {
             if(closed||operation.IsRunning||picking)return;
             try{await action();}catch(Exception e){if(!closed)status.Text=e.Message;}
         };
-        form.Children.Add(b);
+        section.Children.Add(b);
     }
     private static string Absolute(TextBox box)
     {
@@ -135,7 +143,7 @@ public sealed class PipelineWindow : UserControl
     }
     private void RefreshJobs()=>list.ItemsSource=jobs.ToArray();
     private void Try(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}
-    private async Task Pick(TextBox target,bool folder)
+    private async Task Pick(TextBox target,bool folder,bool newOutput=false)
     {
         picking=true;SetFormEnabled(false);
         try
@@ -144,7 +152,7 @@ public sealed class PipelineWindow : UserControl
             if(folder)
             {
                 var p=new FolderPicker();p.FileTypeFilter.Add("*");WinRT.Interop.InitializeWithWindow.Initialize(p,hwnd);
-                var item=await p.PickSingleFolderAsync();if(!closed&&item!=null)target.Text=item.Path;
+                var item=await p.PickSingleFolderAsync();if(!closed&&item!=null)target.Text=newOutput?Path.Combine(item.Path,"RomForge-"+Guid.NewGuid().ToString("N")[..8]):item.Path;
             }
             else
             {

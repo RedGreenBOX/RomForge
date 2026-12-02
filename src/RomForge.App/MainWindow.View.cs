@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     private TextBlock NavigationStatus = null!;
     private Grid OperationsPage = null!;
     private ScrollViewer InputForm = null!;
+    private TextBox ToolSearch = null!;
     private ComboBox Category = null!;
     private ComboBox Operation = null!;
     private TextBlock OperationHint = null!;
@@ -109,7 +110,7 @@ public sealed partial class MainWindow
         element15.Symbol = Symbol.Home;
         element14.Children.Add(element15);
         var element16 = new TextBlock();
-        element16.Text = "Инструменты";
+        element16.Text = "Все инструменты";
         element14.Children.Add(element16);
         element13.Content = element14;
         Navigation.Items.Add(element13);
@@ -135,7 +136,7 @@ public sealed partial class MainWindow
         element23.Symbol = Symbol.OpenFile;
         element22.Children.Add(element23);
         var element24 = new TextBlock();
-        element24.Text = "Образы и разделы";
+        element24.Text = "Образы и файлы";
         element22.Children.Add(element24);
         element21.Content = element22;
         Navigation.Items.Add(element21);
@@ -148,7 +149,7 @@ public sealed partial class MainWindow
         element27.Symbol = Symbol.Setting;
         element26.Children.Add(element27);
         var element28 = new TextBlock();
-        element28.Text = "Сборка Super";
+        element28.Text = "Сборка образов";
         element26.Children.Add(element28);
         element25.Content = element26;
         Navigation.Items.Add(element25);
@@ -195,7 +196,7 @@ public sealed partial class MainWindow
         var element41 = new StackPanel();
         element41.Spacing = 4;
         var element42 = new TextBlock();
-        element42.Text = "Работа с прошивками";
+        element42.Text = "Все инструменты";
         element42.FontSize = 28;
         element42.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         element41.Children.Add(element42);
@@ -213,10 +214,12 @@ public sealed partial class MainWindow
         element44.CornerRadius = new CornerRadius(12);
         element44.Padding = new Thickness(16);
         InputForm = new ScrollViewer();
-        InputForm.MaxHeight = 380;
+        InputForm.MaxHeight = 420;
         InputForm.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         var element45 = new StackPanel();
         element45.Spacing = 10;
+        ToolSearch = new TextBox{PlaceholderText="Найти инструмент: IMG, Super, AVB…",Header="Поиск"};
+        element45.Children.Add(ToolSearch);
         var element46 = new Grid();
         element46.ColumnSpacing = 10;
         var element47 = new ColumnDefinition();
@@ -499,7 +502,7 @@ public sealed partial class MainWindow
         VersionLabel.TextWrapping = TextWrapping.Wrap;
         element83.Children.Add(VersionLabel);
         var element85 = new TextBlock();
-        element85.Text = "59 операций • 17 редакторов рецептов • WinUI 3";
+        element85.Text = "Нативная студия Android ROM · WinUI 3";
         element85.TextWrapping = TextWrapping.Wrap;
         element83.Children.Add(element85);
         var element86 = new HyperlinkButton();
@@ -517,6 +520,7 @@ public sealed partial class MainWindow
         this.Content = Shell;
         SummaryList.Spacing = 6;
         Navigation.SelectionChanged += Navigate;
+        ToolSearch.TextChanged += ToolSearchChanged;
         Category.SelectionChanged += CategoryChanged;
         Operation.SelectionChanged += OperationChanged;
         EditRecipeButton.Click += EditRecipe;

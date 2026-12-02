@@ -65,3 +65,5 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 - [ ] Direct archive-to-project preparation, broader partition-layout and vendor adapter coverage, real-device validation.
 
 - [x] Add direct source archive / full payload import to the wizard using existing bounded native extractors and transactional workspace creation (CI pending).
+
+- [x] Simplify advanced desktop pages: searchable operation catalog, automatic image opening, optional external tools, grouped Super options and clearer navigation (Windows UI verification pending).
