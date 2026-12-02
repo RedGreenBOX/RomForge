@@ -39,6 +39,14 @@ internal static class PortChecks
             Assert(plan.Candidates.Single(x=>x.Partition=="persist").Status=="blocked"&&plan.Candidates.Single(x=>x.Partition=="modem").Role=="stock");
             Assert(plan.Candidates.Single(x=>x.Partition=="my_product").Role=="donor"&&plan.Sources[0].Images.All(x=>x.Sha256.Length==64));
             Assert(plan.Issues.Any(x=>x.Code=="rollback")&&!plan.Issues.Any(x=>x.Code=="stock-version"));
+            string payload=Path.Combine(root.FullName,"test-payload.bin");
+            byte[] raw=Enumerable.Repeat((byte)0x53,4096).ToArray();
+            File.WriteAllBytes(payload,PayloadExtractionChecks.Fixture(0,raw,raw));
+            string prepared=Path.Combine(root.FullName,"prepared");
+            await ProjectSourceImporter.ImportAsync(payload,prepared,"donor",1024*1024);
+            Assert(File.ReadAllBytes(Path.Combine(prepared,"system.img")).SequenceEqual(raw));
+            try{await ProjectSourceImporter.ImportAsync(payload,Path.Combine(root.FullName,"too-small"),"donor",16);throw new Exception("Budget ignored.");}catch(InvalidDataException){}
+            Assert(!Directory.Exists(Path.Combine(root.FullName,"too-small")));
             // A non-Xiaomi device and arbitrary donor do not need a predefined profile or adapter.
             Prop(b,"generic_phone");Prop(d,"other_donor");Prop(s,"generic_phone");
             var auto=await PortPlanner.AnalyzeAutoAsync(b,d,s);
@@ -57,6 +65,6 @@ internal static class PortChecks
             try{await PortPlanner.AnalyzeAsync(profile,b,d,s);throw new Exception("Oversized build.prop accepted.");}catch(InvalidDataException){}
         }
         finally{root.Delete(true);}
-        Console.WriteLine("22 port analysis checks passed");
+        Console.WriteLine("25 port analysis checks passed");
     }
 }

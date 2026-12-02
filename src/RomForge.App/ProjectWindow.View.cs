@@ -34,8 +34,16 @@ public sealed partial class ProjectWindow
         row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
         row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         row.Children.Add(field);
-        var button=new Button{Content="Выбрать…",Tag=tag,VerticalAlignment=VerticalAlignment.Bottom};
-        Grid.SetColumn(button,1);button.Click+=Browse;row.Children.Add(button);return row;
+        bool source=tag is "base" or "donor" or "stock";
+        var button=new Button{Content=source?"Папка…":"Выбрать…",Tag=tag,VerticalAlignment=VerticalAlignment.Bottom};
+        Grid.SetColumn(button,1);button.Click+=Browse;row.Children.Add(button);
+        if(source)
+        {
+            row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+            var archive=new Button{Content="Архив…",Tag=tag+"-archive",VerticalAlignment=VerticalAlignment.Bottom};
+            Grid.SetColumn(archive,2);archive.Click+=Browse;row.Children.Add(archive);
+        }
+        return row;
     }
     private static TextBox DetailsBox()=>new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas")};
     private static Expander More(string title,UIElement child)=>new(){Header=title,Content=child,HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -56,15 +64,16 @@ public sealed partial class ProjectWindow
         var config=new StackPanel{Spacing=12};ConfigPage.Content=config;host.Children.Add(ConfigPage);
         var sources=new StackPanel{Spacing=10};
         sources.Children.Add(Heading("Исходные прошивки"));
-        BasePath=new TextBox{Header="1. База для вашего устройства",PlaceholderText="Папка с извлечёнными IMG"};
+        BasePath=new TextBox{Header="1. База для вашего устройства",PlaceholderText="ZIP / TAR / payload.bin или папка IMG"};
         sources.Children.Add(PathRow(BasePath,"base"));
         sources.Children.Add(Hint("Сохраняет аппаратную часть и ядро целевого устройства."));
-        DonorPath=new TextBox{Header="2. Прошивка-донор",PlaceholderText="Папка с извлечёнными IMG"};
+        DonorPath=new TextBox{Header="2. Прошивка-донор",PlaceholderText="ZIP / TAR / payload.bin или папка IMG"};
         sources.Children.Add(PathRow(DonorPath,"donor"));
         sources.Children.Add(Hint("Из неё берутся системные компоненты."));
-        StockPath=new TextBox{Header="3. Заводская прошивка устройства",PlaceholderText="Папка с извлечёнными IMG"};
+        StockPath=new TextBox{Header="3. Заводская прошивка устройства",PlaceholderText="ZIP / TAR / payload.bin или папка IMG"};
         sources.Children.Add(PathRow(StockPath,"stock"));
         sources.Children.Add(Hint("Нужна для проверки устройства и оригинальных компонентов."));
+        sources.Children.Add(Hint("Архивы распаковываются в новую рабочую папку рядом с исходным файлом."));
         config.Children.Add(PanelCard(sources));
         var output=new StackPanel{Spacing=8};
         output.Children.Add(Heading("Результат"));

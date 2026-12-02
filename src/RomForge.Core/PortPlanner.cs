@@ -17,6 +17,14 @@ public static class PortPlanner
     private static readonly string[] Framework=["system","system_ext","product"];
     private static readonly string[] Firmware=["modem","bluetooth","dsp","adsp","cdsp"];
     private static readonly string[] Protected=["abl","xbl","xbl_config","xbl_ramdump","uefi","sbl1","lk","preloader","tz","hyp","devcfg","aop","aop_config","qupfw","keymaster","cmnlib","cmnlib64","uefisecapp","persist","persistbak","modemst1","modemst2","fsg","fsc","frp","userdata","metadata","keystore","sec","misc","vbmeta","vbmeta_system","vbmeta_vendor","super"];
+    internal static bool IsSourcePartition(string partition,string role)
+        =>partition.Equals("system",StringComparison.OrdinalIgnoreCase)||(role switch
+        {
+            "base"=>Hardware.Contains(partition,StringComparer.OrdinalIgnoreCase),
+            "donor"=>Framework.Contains(partition,StringComparer.OrdinalIgnoreCase)||partition.StartsWith("my_",StringComparison.OrdinalIgnoreCase),
+            "stock"=>Firmware.Contains(partition,StringComparer.OrdinalIgnoreCase),
+            _=>false
+        });
     public static async Task<PortAnalysis> AnalyzeAsync(PortProfile profile,string baseDir,string donorDir,string stockDir,CancellationToken token=default,PortAdapterPolicy? adapter=null)
         => Analyze(profile,await ReadSources(baseDir,donorDir,stockDir,token),token,adapter);
 

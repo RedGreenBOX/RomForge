@@ -63,3 +63,5 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Remove device-specific desktop defaults; add source-derived universal review profile, simplified project wizard and automatic eligible partition selection (CI and UI review pending).
 - [ ] Direct archive-to-project preparation, broader partition-layout and vendor adapter coverage, real-device validation.
+
+- [x] Add direct source archive / full payload import to the wizard using existing bounded native extractors and transactional workspace creation (CI pending).

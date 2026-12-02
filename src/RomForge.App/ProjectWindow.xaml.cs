@@ -70,7 +70,27 @@ public sealed partial class ProjectWindow : UserControl
         picking=true;RefreshButtons();
         try
         {
-            if(tag is "profile" or "adapter" or "firmware")
+            if(tag.EndsWith("-archive",StringComparison.Ordinal))
+            {
+                var picker=new FileOpenPicker();
+                foreach(string ext in new[]{".zip",".tar",".tgz",".gz",".bin"})picker.FileTypeFilter.Add(ext);
+                InitPicker(picker);
+                var file=await picker.PickSingleFileAsync();
+                if(file==null||closed)return;
+                if(!long.TryParse(MaxGiB.Text,NumberStyles.None,CultureInfo.InvariantCulture,out long gib)||gib is <1 or >1024)
+                    throw new ArgumentException("Лимит: целое число от 1 до 1024 ГиБ.");
+                string role=tag[..^"-archive".Length],source=file.Path;
+                string parent=Path.GetDirectoryName(source)??throw new IOException("Не удалось определить папку исходника.");
+                string output=Path.Combine(parent,"RomForge-"+role+"-"+Guid.NewGuid().ToString("N")[..8]);
+                using var import=operation.Begin();RefreshButtons();Status.Text="Распаковка и подготовка источника…";
+                string result=await import.RunAsync(token=>ProjectSourceImporter.ImportAsync(source,output,role,checked(gib*1024*1024*1024),token));
+                if(!closed)
+                {
+                    (role switch{"base"=>BasePath,"donor"=>DonorPath,_=>StockPath}).Text=result;
+                    Status.Text="Источник подготовлен";
+                }
+            }
+            else if(tag is "profile" or "adapter" or "firmware")
             {
                 var picker=new FileOpenPicker();picker.FileTypeFilter.Add(tag=="firmware"?".zip":".json");InitPicker(picker);
                 var file=await picker.PickSingleFileAsync();
@@ -87,6 +107,7 @@ public sealed partial class ProjectWindow : UserControl
                 }
             }
         }
+        catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
     }

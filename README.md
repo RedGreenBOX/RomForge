@@ -26,3 +26,5 @@ The smoke runner reports all selected groups and returns a nonzero exit code if 
 Xiaomi firmware discovery and experimental verified transfer: [usage and limitations](docs/XIAOMI-FIRMWARE.md).
 
 The default desktop workspace is a universal port preparation wizard. Device and Android versions are inferred from the three source folders; custom JSON profiles/adapters are optional advanced constraints. The onyx/OxygenOS profile is a separate example, not the default. Preparation remains experimental and never approves flashing.
+
+The wizard also accepts supported full OTA payloads, ZIP/TAR archives with partition images, or already extracted folders. Archive imports are staged into a new workspace next to the selected source. Incremental OTA, unsupported filesystems and unsupported partition layouts remain explicit limitations.
