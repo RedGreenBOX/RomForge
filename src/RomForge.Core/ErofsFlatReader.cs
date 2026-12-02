@@ -65,9 +65,9 @@ public sealed partial class ErofsFlatReader
             if(!compressedCache.TryGet(nid,out var bytes))
             {
                 bytes=new byte[(int)inode.Size];
-                using var buffer=new MemoryStream(bytes,true);
-                CopyLegacyCompressed(inode,buffer,token);
-                if(buffer.Position!=bytes.Length)throw new InvalidDataException("Compressed file size mismatch.");
+                using var decodedFile=new MemoryStream(bytes,true);
+                CopyLegacyCompressed(inode,decodedFile,token);
+                if(decodedFile.Position!=bytes.Length)throw new InvalidDataException("Compressed file size mismatch.");
                 token.ThrowIfCancellationRequested();
                 compressedCache.Add(nid,bytes);
             }

@@ -19,6 +19,10 @@ public sealed class Ext4Reader
     private readonly uint checksumSeed,blocksPerGroup;
     private readonly MetadataCache<uint,ulong>? groupCache;
     private readonly MetadataCache<uint,byte[]>? inodeCache;
+    // At most 128 maps of 256 entries (roughly 1 MiB of tuple data).
+    // Only completed, validated maps of stable images are retained.
+    private const int MaxCachedMapEntries=256;
+    private readonly MetadataCache<uint,IReadOnlyList<(ulong Logical,ulong Count,ulong Physical,bool Zero)>>? mapCache;
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
     public Ext4Reader(Stream image,bool cacheMetadata=false):this(image,FileSystemInspector.Read(image),cacheMetadata){}
     internal Ext4Reader(Stream image,FileSystemInfo inspected,bool cacheMetadata)
@@ -57,6 +61,7 @@ public sealed class Ext4Reader
         {
             groupCache=new(1024);
             inodeCache=new((int)Math.Min(4096u,4u*1024*1024/inodeSize));
+            mapCache=new(128);
         }
     }
     private byte[] RawInode(uint number)
@@ -107,7 +112,21 @@ public sealed class Ext4Reader
         return new(n,mode,(uint)U16(b,2)|((uint)U16(b,120)<<16),(uint)U16(b,24)|((uint)U16(b,122)<<16),size,U32(b,32),U16(b,26));
     }
     public Ext4Inode ReadInode(uint n)=>Parse(n,RawInode(n));
-    private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b,CancellationToken token)
+    private IReadOnlyList<(ulong Logical,ulong Count,ulong Physical,bool Zero)> Map(Ext4Inode inode,byte[] b,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(mapCache!=null&&mapCache.TryGet(inode.Number,out var cached))return cached;
+        var map=ReadMap(inode,b,token);
+        token.ThrowIfCancellationRequested();
+        if(mapCache!=null&&map.Count<=MaxCachedMapEntries)
+        {
+            var immutable=Array.AsReadOnly(map.ToArray());
+            mapCache.Add(inode.Number,immutable);
+            return immutable;
+        }
+        return map;
+    }
+    private List<(ulong Logical,ulong Count,ulong Physical,bool Zero)> ReadMap(Ext4Inode inode,byte[] b,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if((inode.Flags&0x10000804)!=0)throw new NotSupportedException("Compressed, encrypted or inline EXT data.");
@@ -149,11 +168,17 @@ public sealed class Ext4Reader
                         ulong physical=U32(node,pos+4)|((ulong)U16(node,pos+8)<<32);
                         if(physical==0||physical>=info.BlockCount||visited.Count>=65536||!visited.Add(physical))
                             throw new InvalidDataException("Invalid or cyclic EXT extent index.");
+                        if(physicalRanges.Count>=1_000_000)throw new InvalidDataException("EXT physical range limit exceeded.");
                         physicalRanges.Add((physical,physical+1));
-                        var child=new byte[info.BlockSize];
-                        ReadAt(image,physical*info.BlockSize,child,info.FileSystemBytes);
-                        if(metadataCsum)Ext4Checksums.VerifyExtent(Ext4Checksums.InodeSeed(checksumSeed,inode.Number,U32(b,100)),child);
-                        Walk(child,depth-1,logical,next);
+                        byte[] child=ArrayPool<byte>.Shared.Rent((int)info.BlockSize);
+                        try
+                        {
+                            var block=child.AsSpan(0,(int)info.BlockSize);
+                            ReadAt(image,physical*info.BlockSize,block,info.FileSystemBytes);
+                            if(metadataCsum)Ext4Checksums.VerifyExtent(Ext4Checksums.InodeSeed(checksumSeed,inode.Number,U32(b,100)),block);
+                            Walk(block,depth-1,logical,next);
+                        }
+                        finally{ArrayPool<byte>.Shared.Return(child);}
                     }
                     else
                     {
@@ -210,17 +235,22 @@ public sealed class Ext4Reader
                 if(logical>=blocks||physical==0)return;
                 if(physical>=info.BlockCount||dataBlocks.Contains(physical)||indexBlocks.Count>=65536||!indexBlocks.Add(physical))
                     throw new InvalidDataException("Invalid or reused legacy EXT index block.");
-                byte[] table=new byte[info.BlockSize];
-                ReadAt(image,(ulong)physical*info.BlockSize,table,info.FileSystemBytes);
-                ulong stride=span/fanout;
-                for(int i=0;i<(int)fanout;i++)
+                byte[] table=ArrayPool<byte>.Shared.Rent((int)info.BlockSize);
+                try
                 {
-                    if((i&255)==0)token.ThrowIfCancellationRequested();
-                    ulong at=logical+(ulong)i*stride;
-                    if(at>=blocks)break;
-                    uint child=U32(table,i*4);
-                    if(depth==1)Data(at,child);else Indirect(child,depth-1,at,stride);
+                    var block=table.AsSpan(0,(int)info.BlockSize);
+                    ReadAt(image,(ulong)physical*info.BlockSize,block,info.FileSystemBytes);
+                    ulong stride=span/fanout;
+                    for(int i=0;i<(int)fanout;i++)
+                    {
+                        if((i&255)==0)token.ThrowIfCancellationRequested();
+                        ulong at=logical+(ulong)i*stride;
+                        if(at>=blocks)break;
+                        uint child=U32(block,i*4);
+                        if(depth==1)Data(at,child);else Indirect(child,depth-1,at,stride);
+                    }
                 }
+                finally{ArrayPool<byte>.Shared.Return(table);}
             }
             for(uint i=0;i<Math.Min(blocks,12ul);i++)Data(i,U32(b,40+(int)i*4));
             Indirect(U32(b,88),1,12,fanout);

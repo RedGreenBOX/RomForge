@@ -110,8 +110,34 @@ internal static class BootExtChecks
         Array.Clear(ext,child+52,48);U16(ext,child+46,1);U32(ext,child+56,8);
         U16(ext,8192,0xf30a);U16(ext,8194,1);U16(ext,8196,84);U16(ext,8208,1);U32(ext,8212,7);
         using var deep=new MemoryStream();fs.CopyRegularFile(3,deep,3);Assert(deep.ToArray().SequenceEqual("xyz"u8.ToArray()));
+        using(var counted=new CountingImageStream((byte[])ext.Clone()))
+        {
+            var cached=new Ext4Reader(counted,true);
+            using var first=new MemoryStream();cached.CopyRegularFile(3,first,3);
+            int reads=counted.ReadCalls;
+            using var second=new MemoryStream();cached.CopyRegularFile(3,second,3);
+            Assert(first.ToArray().SequenceEqual(second.ToArray())&&counted.ReadCalls==reads+1);
+            Reject<InvalidDataException>(()=>cached.CopyRegularFile(3,Stream.Null,2));
+            Reject<OperationCanceledException>(()=>cached.CopyRegularFile(3,Stream.Null,3,new CancellationToken(true)));
+        }
+        using(var counted=new CountingImageStream((byte[])ext.Clone()))
+        {
+            var uncached=new Ext4Reader(counted,false);
+            uncached.CopyRegularFile(3,Stream.Null,3);int reads=counted.ReadCalls;
+            uncached.CopyRegularFile(3,Stream.Null,3);
+            Assert(counted.ReadCalls>reads+1);
+        }
+        var damaged=(byte[])ext.Clone();U16(damaged,8192,0);
+        using(var counted=new CountingImageStream(damaged))
+        {
+            var cached=new Ext4Reader(counted,true);
+            Reject<InvalidDataException>(()=>cached.CopyRegularFile(3,Stream.Null,3));
+            int reads=counted.ReadCalls;
+            Reject<InvalidDataException>(()=>cached.CopyRegularFile(3,Stream.Null,3));
+            Assert(counted.ReadCalls>reads);
+        }
         U32(ext,child+56,99);Reject<InvalidDataException>(()=>fs.CopyRegularFile(3,new MemoryStream(),3));
         U16(ext,6148,7);Reject<InvalidDataException>(()=>fs.ListDirectory());
-        Console.WriteLine("35 boot, DTBO and EXT checks passed");
+        Console.WriteLine("41 boot, DTBO and EXT checks passed");
     }
 }
