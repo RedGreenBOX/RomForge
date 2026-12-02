@@ -1,6 +1,13 @@
 name: Performance benchmarks
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/RomForge.Core/**'
+      - 'tests/RomForge.Smoke/PerformanceChecks.cs'
+      - 'tests/RomForge.Smoke/ReferenceImageChecks.cs'
+      - '.github/workflows/performance.yml'
 permissions:
   contents: read
 jobs:

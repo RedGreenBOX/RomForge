@@ -17,8 +17,10 @@ jobs:
     uses: ./.github/workflows/core.yml
     with:
       runners: '["ubuntu-latest"]'
+  reference-check:
+    uses: ./.github/workflows/reference-tools.yml
   build:
-    needs: linux-check
+    needs: [linux-check, reference-check]
     runs-on: windows-latest
     timeout-minutes: 55
     permissions:

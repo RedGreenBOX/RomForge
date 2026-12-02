@@ -1,13 +1,9 @@
 name: Independent image compatibility
 on:
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: reference-tools-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   reference:
     runs-on: ubuntu-24.04

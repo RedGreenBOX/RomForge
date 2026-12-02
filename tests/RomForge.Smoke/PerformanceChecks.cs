@@ -10,7 +10,7 @@ internal static class PerformanceChecks
     public static async Task Run(string reportPath)
     {
         const int size=8*1024*1024;
-        const int iterations=3;
+        const int iterations=5;
         var raw=new byte[size];
         var random=new Random(42);
         random.NextBytes(raw);
@@ -65,15 +65,52 @@ internal static class PerformanceChecks
         byte[] crcExpected=BitConverter.GetBytes(Ext4Checksums.Update(uint.MaxValue,raw));
         Measure("ext4-crc32c",size,()=>BitConverter.GetBytes(Ext4Checksums.Update(uint.MaxValue,raw)),
             value=>{if(!value.SequenceEqual(crcExpected))throw new Exception("CRC32C benchmark mismatch.");});
+        Measure("sparse-virtual-read",size,()=>{
+            using var input=new MemoryStream(sparse,false);
+            using var view=SparseImageStream.Open(input,size);
+            byte[] data=new byte[size];view.ReadExactly(data);return data;
+        },Verify);
+        byte[] payload=PayloadExtractionChecks.Fixture(0,raw,raw);
+        Measure("payload-raw-extract",size,()=>{
+            using var input=new MemoryStream(payload,false);
+            using var output=new MemoryStream();
+            PayloadReader.Extract(input,output,"system",size);
+            return output.ToArray();
+        },Verify);
+        var fixtureDirectory=Directory.CreateTempSubdirectory("romforge-benchmark-");
+        try
+        {
+            await ReferenceImageChecks.Generate(fixtureDirectory.FullName);
+            byte[] expected=File.ReadAllBytes(Path.Combine(fixtureDirectory.FullName,"source","repeat"));
+            foreach(string format in new[]{"ext4","ext4-checksums","erofs","erofs-lz4"})
+            {
+                string image=Path.Combine(fixtureDirectory.FullName,"native-"+format+".img");
+                using var input=File.OpenRead(image);
+                var reader=new VirtualImageReader(input);
+                const int repetitions=64;
+                Measure(format+"-cached-read",expected.Length*repetitions,()=>{
+                    using var output=new MemoryStream(expected.Length*repetitions);
+                    for(int i=0;i<repetitions;i++)
+                        reader.CopyFile(reader.Find("/repeat")??throw new InvalidDataException("Missing benchmark file"),output,expected.Length);
+                    return output.ToArray();
+                },data=>{
+                    if(data.Length!=expected.Length*repetitions)throw new Exception("Filesystem benchmark length mismatch.");
+                    for(int i=0;i<repetitions;i++)
+                        if(!data.AsSpan(i*expected.Length,expected.Length).SequenceEqual(expected))
+                            throw new Exception("Filesystem benchmark data mismatch.");
+                });
+            }
+        }
+        finally{fixtureDirectory.Delete(true);}
         using var process=Process.GetCurrentProcess();
         process.Refresh();
         var report=new
         {
-            schemaVersion=1, timestampUtc=DateTimeOffset.UtcNow,
+            schemaVersion=2, timestampUtc=DateTimeOffset.UtcNow,
             commit=Environment.GetEnvironmentVariable("GITHUB_SHA"),
             os=RuntimeInformation.OSDescription,architecture=RuntimeInformation.ProcessArchitecture.ToString(),
             runtime=RuntimeInformation.FrameworkDescription,processorCount=Environment.ProcessorCount,
-            fixture="8 MiB deterministic random data with middle half zero; in-memory",
+            fixture="8 MiB deterministic memory codec/payload inputs; filesystem reads use native synthetic on-disk fixtures and warm metadata caches. Peak working set is process-wide, not per case.",
             peakWorkingSetBytes=process.PeakWorkingSet64,
             measurements
         };

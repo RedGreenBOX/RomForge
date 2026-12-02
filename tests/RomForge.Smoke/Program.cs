@@ -76,7 +76,7 @@ static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;}
     ("port",PortChecks.Run),("virtual-image",Sync(VirtualImageChecks.Run)),
     ("patch-codec",Sync(PatchCodecChecks.Run)),("erofs",Sync(ErofsAdvancedChecks.Run)),
     ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
-    ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run)),("operation-adapters",OperationAdapterChecks.Run),("sparse-virtual",SparseVirtualChecks.Run),("report-output",ReportOutputChecks.Run),("binary-transfer",BinaryTransferChecks.Run),("malformed-input",Sync(MalformedInputChecks.Run)),("filesystem-mutations",Sync(FileSystemMutationChecks.Run)),("container-mutations",Sync(ContainerMutationChecks.Run)),("tool-limits",ToolLimitChecks.Run)
+    ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run)),("operation-adapters",OperationAdapterChecks.Run),("sparse-virtual",SparseVirtualChecks.Run),("report-output",ReportOutputChecks.Run),("binary-transfer",BinaryTransferChecks.Run),("malformed-input",Sync(MalformedInputChecks.Run)),("filesystem-mutations",Sync(FileSystemMutationChecks.Run)),("container-mutations",Sync(ContainerMutationChecks.Run)),("tool-limits",ToolLimitChecks.Run),("real-image-harness",RealImageChecks.Smoke)
 ];
 if(args.Length==2&&args[0]=="--reference-fixtures")
 {
@@ -85,6 +85,14 @@ if(args.Length==2&&args[0]=="--reference-fixtures")
 if(args.Length==3&&args[0]=="--reference-read")
 {
     await ReferenceImageChecks.Read(args[1],args[2]);return 0;
+}
+if(args.Length==3&&args[0]=="--real-image")
+{
+    using var cancellation=new CancellationTokenSource();
+    ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+    Console.CancelKeyPress+=handler;
+    try{await RealImageChecks.RunFile(args[1],args[2],cancellation.Token);return 0;}
+    finally{Console.CancelKeyPress-=handler;}
 }
 if(args.Length==2&&args[0]=="--benchmark")
 {
