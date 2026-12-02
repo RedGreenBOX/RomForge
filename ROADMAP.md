@@ -38,3 +38,8 @@ The independent Core and developer smoke runner are implemented. The former Supe
 - [ ] 11. Physical onyx testing: boot, radio, camera, fingerprint, power and recovery.
 - [ ] 12. More Xiaomi device profiles, MediaTek and legacy formats, release packaging.
 No universal boot guarantee. A checked item is not evidence of a bootable ROM.
+
+## Xiaomi firmware discovery
+- [x] Inspect XM Firmware Updater source and define strict release matching.
+- [x] Add native C# read-only catalog search and region/Android/version filtering; add GUI operation and offline smoke cases (CI pending).
+- [ ] Read device/ROM metadata automatically; validate live catalog, download delivery, resumable verified cache, compatibility and project wizard integration.

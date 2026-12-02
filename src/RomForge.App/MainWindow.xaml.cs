@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window
     {
         StartupDiagnostics.Write("Testing all operation forms");
         var visited=new HashSet<int>();
-        var expectedIds=Enumerable.Range(0,56).ToHashSet();
+        var expectedIds=Enumerable.Range(0,57).ToHashSet();
         for(int category=0;category<Category.Items.Count;category++)
         {
             Category.SelectedIndex=category;
@@ -93,7 +93,7 @@ public sealed partial class MainWindow : Window
             string expected=(string)((ListViewItem)Navigation.Items[index]).Tag;
             if(activePage!=expected)throw new InvalidOperationException("Navigation failed: "+expected+" / "+NavigationStatus.Text);
         }
-        StartupDiagnostics.Write("UI navigation and operation forms passed: "+visited.Count+"/56");
+        StartupDiagnostics.Write("UI navigation and operation forms passed: "+visited.Count+"/57");
     }
     private bool PageBusy()=>activePage switch
     {

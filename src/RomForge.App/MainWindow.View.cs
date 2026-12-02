@@ -518,7 +518,7 @@ public sealed partial class MainWindow
         VersionLabel.TextWrapping = TextWrapping.Wrap;
         element83.Children.Add(VersionLabel);
         var element85 = new TextBlock();
-        element85.Text = "56 операций • 17 редакторов рецептов • WinUI 3";
+        element85.Text = "57 операций • 17 редакторов рецептов • WinUI 3";
         element85.TextWrapping = TextWrapping.Wrap;
         element83.Children.Add(element85);
         var element86 = new HyperlinkButton();
