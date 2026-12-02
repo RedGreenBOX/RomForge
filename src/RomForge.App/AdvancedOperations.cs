@@ -40,7 +40,9 @@ internal static class AdvancedOperations
         new(53,3,"Генерация AVB hash tree",[File("source","Исходный IMG"),NewFile("output","Новый файл дерева"),File("recipe","Рецепт")]),
         new(54,3,"Подпись AVB",[File("source","Исходный IMG"),NewFile("output","Новый подписанный IMG"),File("key","Закрытый RSA-ключ PEM"),File("recipe","Рецепт подписи")]),
         new(55,3,"SHA-256 открытого AVB-ключа",[File("source","RSA-ключ PEM")]),
-        new(56,4,"Поиск Xiaomi FW",[Text("codename","Codename"),Text("region","Регион (MI / EU / CN / IN / RU)"),Text("android","Версия Android"),Text("version","Точная версия FW (необязательно)")])
+        new(56,4,"Поиск Xiaomi FW",[Text("codename","Codename"),Text("region","Регион (MI / EU / CN / IN / RU)"),Text("android","Версия Android"),Text("version","Точная версия FW (необязательно)")]),
+        new(57,4,"Поиск FW по stock build.prop",[File("source","Stock build.prop")]),
+        new(58,4,"Скачать точную Xiaomi FW",[Text("codename","Codename"),Text("region","Регион"),Text("android","Версия Android"),Text("version","Точная версия FW"),Folder("cache","Папка кэша"),Text("sha256","Доверенный SHA-256 (необязательно)")])
     ];
     internal static async Task<object> ExecuteAsync(int id,IReadOnlyDictionary<string,string> fields,CancellationToken token)
     {
@@ -113,6 +115,8 @@ internal static class AdvancedOperations
             case 54:return AvbWriter.Build(PathValue("source"),Output("output"),PathValue("key"),AvbSigningRecipe.ReadFile(PathValue("recipe")),token);
             case 55:return new{sha256=AvbWriter.PublicKeyDigest(PathValue("source"))};
             case 56:return await XiaomiFirmwareCatalog.SearchAsync(Required("codename"),Required("region"),checked((int)Number("android")),Value("version"),token);
+            case 57:return await XiaomiFirmwareMetadata.SearchAsync(PathValue("source"),token);
+            case 58:return await XiaomiFirmwareDownloader.DownloadAsync(Required("codename"),Required("region"),checked((int)Number("android")),Required("version"),PathValue("cache"),Value("sha256"),token);
             default:throw new ArgumentException("Неизвестная операция.");
         }
     }

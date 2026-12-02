@@ -43,3 +43,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 - [x] Inspect XM Firmware Updater source and define strict release matching.
 - [x] Add native C# read-only catalog search and region/Android/version filtering; add GUI operation and offline smoke cases (CI pending).
 - [ ] Read device/ROM metadata automatically; validate live catalog, download delivery, resumable verified cache, compatibility and project wizard integration.
+
+- [x] Add stock build.prop exact release inference, experimental bounded ZIP transfer, checksum verification and reusable cache, GUI operations and offline tests (CI pending).
+- [ ] Verify actual delivery chain, add resumable transfers and integrate custom ROM requirements and project wizard; independently validate device/rollback/signatures.

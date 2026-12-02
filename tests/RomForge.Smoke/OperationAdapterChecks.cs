@@ -13,14 +13,14 @@ internal static class OperationAdapterChecks
     public static async Task Run()
     {
         var ids=AdvancedOperations.Choices.Select(c=>c.Id).Order().ToArray();
-        if(!ids.SequenceEqual(Enumerable.Range(32,25)))throw new Exception("Advanced operation catalog mismatch.");
+        if(!ids.SequenceEqual(Enumerable.Range(32,27)))throw new Exception("Advanced operation catalog mismatch.");
         foreach(var choice in AdvancedOperations.Choices)
         {
             if(choice.Fields.Select(f=>f.Key).Distinct(StringComparer.Ordinal).Count()!=choice.Fields.Length)
                 throw new Exception("Duplicate operation field: "+choice.Id);
         }
         var empty=new Dictionary<string,string>(StringComparer.Ordinal);
-        for(int id=0;id<57;id++)
+        for(int id=0;id<59;id++)
         {
             int kind=id;
             Task<object> Execute(CancellationToken token)=>kind<32?
@@ -53,9 +53,9 @@ internal static class OperationAdapterChecks
             if(await Operations.ExecuteAsync(new(23,prop,"","","",""),default) is not BuildProperties props||props.Get("ro.product.device")!="onyx")
                 throw new Exception("Build property adapter mismatch.");
             await Reject<ArgumentException>(()=>Operations.ExecuteAsync(new(5,path,"","","0","1"),default));
-            await Reject<ArgumentException>(()=>AdvancedOperations.ExecuteAsync(57,fields,default));
+            await Reject<ArgumentException>(()=>AdvancedOperations.ExecuteAsync(59,fields,default));
         }
         finally{dir.Delete(true);}
-        Console.WriteLine("57/57 operation adapters: missing input and cancellation; 5 successful synthetic adapter operations.");
+        Console.WriteLine("59/59 operation adapters: missing input and cancellation; 5 successful synthetic adapter operations.");
     }
 }

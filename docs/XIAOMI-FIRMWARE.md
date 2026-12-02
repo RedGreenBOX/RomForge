@@ -4,7 +4,7 @@ In the Compatibility category, use "Поиск Xiaomi FW" to search XM Firmware 
 
 The provider reads the current device page and attempts the historical archive, accepts only stable links from the canonical HTTPS origin, limits response sizes and time, and reports missing archive coverage. Android major is inferred from the Xiaomi version suffix (P=9 through Z=19), not independently verified. Region changes, cross-Android fallback and ambiguous product-code ranking are prohibited. The candidate must still be checked against trusted ROM requirements, hardware SKU, anti-rollback and signatures.
 
-The current stage deliberately does not automate the download landing service, extract or flash packages. The site uses an intermediate download redirect, whose final ZIP delivery was not verified. Do not treat the matching result or a provider checksum as a trust decision.
+Additional Compatibility operations infer the exact stock release from stock build.prop and attempt exact-version downloads to a reusable local cache. Only HTTPS redirects to xmfirmwareupdater.com and xmfwdl.com are accepted; HTML landing pages and unknown redirect hosts fail closed. Actual ZIP delivery has not been verified. Transfers are bounded, cancellable and staged; provider MD5 and optional independently trusted SHA-256 are checked, firmware-update ZIP entries are required, and cached files are rehashed. No partial-download resume, extraction or flash approval. MD5 does not prove authenticity.
 
 Tests: dotnet run --project tests/RomForge.Smoke -c Release -- xiaomi-firmware
 

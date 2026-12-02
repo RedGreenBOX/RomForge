@@ -96,7 +96,7 @@ public static class XiaomiFirmwareCatalog
         if(all.Length==0)throw new InvalidDataException("No recognized stable release links; device or catalog format may be unsupported.");
         return Select(device,region,androidMajor,requiredVersion,all,archiveRead,warning);
     }
-    private static async Task<string> ReadPageAsync(HttpClient http,Uri uri,CancellationToken token)
+    internal static async Task<string> ReadPageAsync(HttpClient http,Uri uri,CancellationToken token)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
