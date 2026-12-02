@@ -90,7 +90,29 @@ internal static class NativeWriterChecks
                     throw new Exception("Unexpected observation blobs or missing evidence.");
                 Verify(Path.Combine(output,rebuilt.ImageFile));
             }
-            Console.WriteLine("4 synthetic native image roundtrips and 2 observation-only partition rebuilds passed");
+            foreach(var (workspace,format) in new[]{(ext,"EXT"),(erofs,"EROFS")})
+            {
+                string manifestPath=Path.Combine(workspace,"workspace.json");
+                string original=File.ReadAllText(manifestPath);
+                var manifest=ImageWorkspace.ReadManifest(workspace);
+                string failed=Path.Combine(temp.FullName,format+"-invalid.img");
+                foreach(var attribute in new WorkspaceXattr[]{new(6,"73656c696e7578",new string('A',6000)),new(6,"zz","AA=="),null!})
+                {
+                    var entries=manifest.Entries.ToArray();entries[0]=entries[0] with{Xattrs=[attribute]};
+                    File.WriteAllText(manifestPath,JsonSerializer.Serialize(manifest with{Entries=entries},new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                    try
+                    {
+                        if(format=="EXT")NativeExt4Writer.Build(workspace,failed,new(1,Digest(workspace),budget,budget,0));
+                        else NativeErofsWriter.Build(workspace,failed,new(1,Digest(workspace),budget,budget,0));
+                        throw new Exception("Invalid writer metadata accepted.");
+                    }
+                    catch(InvalidDataException){}
+                    if(File.Exists(failed)||Directory.EnumerateFiles(temp.FullName,"*.partial").Any())
+                        throw new Exception("Failed writer published output.");
+                }
+                File.WriteAllText(manifestPath,original);
+            }
+            Console.WriteLine("Native image roundtrips, rebuilds and 6 invalid metadata cases passed");
         }
         finally{temp.Delete(true);}
     }

@@ -38,9 +38,8 @@ public static class NativeErofsWriter
             throw new InvalidDataException("Invalid native EROFS recipe.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
         string manifestFile=Path.Combine(workspace,"workspace.json");
-        string manifestSha=PipelinePaths.Hash(manifestFile,token);
-        if(manifestSha!=SuperBuildRecipe.Digest(recipe.ManifestSha256))throw new InvalidDataException("Manifest hash mismatch.");
-        var manifest=ImageWorkspace.ReadManifest(workspace);
+        string manifestSha=SuperBuildRecipe.Digest(recipe.ManifestSha256);
+        var manifest=ImageWorkspace.ReadManifest(workspace,manifestSha,token);
         if(manifest.Format!="EROFS"||!manifest.TraversalComplete||manifest.ContentBytes>recipe.MaxContentBytes)
             throw new NotSupportedException("Complete, bounded EROFS ledger required; cross-format conversion is not supported.");
         var byPath=new Dictionary<string,InodePlan>(StringComparer.Ordinal);
@@ -381,12 +380,12 @@ public static class NativeErofsWriter
     private static byte[] EncodeXattrs(IReadOnlyList<WorkspaceXattr> attrs)
     {
         if(attrs.Count==0)return Array.Empty<byte>();
-        if(attrs.Count>1024)throw new InvalidDataException("Too many inline xattrs.");
+        WorkspaceEncoding.ValidateAttributes(attrs,1024);
         using var output=new MemoryStream();output.Write(new byte[12]);
         var seen=new HashSet<(byte,string)>();
         foreach(var a in attrs.OrderBy(x=>x.NamespaceIndex).ThenBy(x=>x.NameHex,StringComparer.OrdinalIgnoreCase))
         {
-            byte[] name=Convert.FromHexString(a.NameHex),value=Convert.FromBase64String(a.ValueBase64);
+            byte[] name=WorkspaceEncoding.Hex(a.NameHex,255),value=WorkspaceEncoding.Base64(a.ValueBase64,Block);
             if(a.NamespaceIndex is not (1 or 2 or 3 or 4 or 6)||name.Length>255||name.Contains((byte)0)||
                 ((a.NamespaceIndex is 2 or 3)?name.Length!=0:name.Length==0)||
                 value.Length>ushort.MaxValue||!seen.Add((a.NamespaceIndex,Convert.ToHexStringLower(name))))
@@ -401,7 +400,7 @@ public static class NativeErofsWriter
     }
     private static byte[] LinkBytes(WorkspaceEntry entry)
     {
-        byte[] bytes=Convert.FromBase64String(entry.LinkBase64!);
+        byte[] bytes=WorkspaceEncoding.Base64(entry.LinkBase64,4096);
         if((ulong)bytes.Length!=entry.Node.Size||bytes.Contains((byte)0)||
             Convert.ToHexStringLower(SHA256.HashData(bytes))!=SuperBuildRecipe.Digest(entry.Sha256))
             throw new InvalidDataException("Link target mismatch.");

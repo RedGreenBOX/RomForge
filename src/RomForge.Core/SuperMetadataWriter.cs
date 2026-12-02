@@ -13,7 +13,19 @@ public static class SuperMetadataWriter
             throw new NotSupportedException("Unsupported metadata version or slot size.");
         if(m.MinorVersion<2&&m.HeaderFlags!=0)throw new InvalidDataException("Header flags require v10.2.");
         if(m.Devices.Count==0||m.Groups.Count==0)throw new InvalidDataException("Missing devices/groups.");
-        var groupIndex=m.Groups.Select((g,i)=>(g.Name,i)).ToDictionary(x=>x.Name,x=>x.i,StringComparer.Ordinal);
+        var groupIndex=new Dictionary<string,int>(StringComparer.Ordinal);
+        for(int i=0;i<m.Groups.Count;i++)
+            if(!groupIndex.TryAdd(m.Groups[i].Name,i))throw new InvalidDataException("Duplicate group name.");
+        var deviceNames=new HashSet<string>(StringComparer.Ordinal);
+        for(int i=0;i<m.Devices.Count;i++)
+        {
+            var device=m.Devices[i];
+            if(!deviceNames.Add(device.Name)||device.SizeBytes%512!=0||
+                device.FirstLogicalSector>device.SizeBytes/512||
+                (i==0&&device.FirstLogicalSector<(ulong)m.Geometry.MetadataRegionEnd/512))
+                throw new InvalidDataException("Invalid or duplicate block device.");
+        }
+        var physical=new List<(uint Device,ulong Start,ulong End)>();
         var names=new HashSet<string>(StringComparer.Ordinal);
         int header=m.MinorVersion==2?256:128;
         long extentCount=m.Partitions.Sum(p=>(long)p.Extents.Count);
@@ -37,21 +49,28 @@ public static class SuperMetadataWriter
             ulong size=0;
             foreach(var e in p.Extents)
             {
-                if(e.Sectors==0)throw new InvalidDataException("Empty extent.");
+                if(e.Sectors==0||e.Sectors>ulong.MaxValue/512)throw new InvalidDataException("Empty or oversized extent.");
                 if(e.Type==0)
                 {
                     if(e.DeviceIndex>=m.Devices.Count)throw new InvalidDataException("Unknown extent device.");
                     var d=m.Devices[(int)e.DeviceIndex];
                     if(e.TargetSector<d.FirstLogicalSector||e.TargetSector>d.SizeBytes/512||e.Sectors>d.SizeBytes/512-e.TargetSector)
                         throw new InvalidDataException("Extent out of range.");
+                    physical.Add((e.DeviceIndex,e.TargetSector,e.TargetSector+e.Sectors));
                 }
                 else if(e.Type!=1||e.TargetSector!=0||e.DeviceIndex!=0)throw new InvalidDataException("Unknown extent type.");
-                size=checked(size+e.Sectors*512);
+                ulong extentBytes=e.Sectors*512;
+                if(extentBytes>ulong.MaxValue-size)throw new InvalidDataException("Partition size overflow.");
+                size+=extentBytes;
                 var er=tables.Slice(partSize+eIndex++*24,24);
                 W64(er,0,e.Sectors);W32(er,8,e.Type);W64(er,12,e.TargetSector);W32(er,20,e.DeviceIndex);
             }
             if(size!=p.SizeBytes)throw new InvalidDataException("Partition extent length mismatch.");
         }
+        physical.Sort(static (a,b)=>a.Device==b.Device?a.Start.CompareTo(b.Start):a.Device.CompareTo(b.Device));
+        for(int i=1;i<physical.Count;i++)
+            if(physical[i].Device==physical[i-1].Device&&physical[i].Start<physical[i-1].End)
+                throw new InvalidDataException("Overlapping physical super extents.");
         for(int i=0;i<m.Groups.Count;i++)
         {
             var g=m.Groups[i];var row=tables.Slice(partSize+extentSize+i*48,48);

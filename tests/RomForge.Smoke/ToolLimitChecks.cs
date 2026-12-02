@@ -21,7 +21,16 @@ internal static class ToolLimitChecks
                 ?[typeof(ToolLimitChecks).Assembly.Location,"--tool-test-wait"]:["--tool-test-wait"];
             await Reject<TimeoutException>(()=>ToolRunner.RunAsync(spec,arguments,dir.FullName,timeout:TimeSpan.FromMilliseconds(500)));
         }
-        finally{dir.Delete(true);}
+        finally
+        {
+            // Windows can briefly retain directory handles after process exit.
+            for(int attempt=0;;attempt++)
+            {
+                try{dir.Delete(true);break;}
+                catch(IOException) when(attempt<20){await Task.Delay(100);}
+                catch(UnauthorizedAccessException) when(attempt<20){await Task.Delay(100);}
+            }
+        }
         Console.WriteLine("External tool argument limits and execution deadline verified.");
     }
 }

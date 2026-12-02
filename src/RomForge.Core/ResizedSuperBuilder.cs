@@ -10,8 +10,8 @@ public static class ResizedSuperBuilder
 {
     public static async Task<ResizedSuperResult> BuildAsync(string source,string output,SuperBuildRecipe recipe,CancellationToken token=default)
     {
-        source=Path.GetFullPath(source);output=Path.GetFullPath(output);
-        if(Path.Exists(output))throw new IOException("Output already exists.");
+        token.ThrowIfCancellationRequested();
+        source=Path.GetFullPath(source);output=PipelinePaths.NewDirectory(output);
         if(recipe.MaxBytes<=0||recipe.Replacements.Count is <1 or >128)throw new ArgumentException("Invalid build limits.");
         Ordinary(source);
         await using var input=File.OpenRead(source);
@@ -129,7 +129,6 @@ public static class ResizedSuperBuilder
     }
     private static void Ordinary(string path)
     {
-        if((File.GetAttributes(path)&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
-            throw new InvalidDataException("Expected ordinary input file.");
+        ImageWorkspace.Ordinary(path);
     }
 }

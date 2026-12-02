@@ -120,12 +120,19 @@ public static class ImageWorkspace
         public override void Write(ReadOnlySpan<byte> buffer)=>length=checked(length+buffer.Length);
     }
 
-    public static WorkspaceManifest ReadManifest(string workspace)
+    public static WorkspaceManifest ReadManifest(string workspace)=>ReadManifest(workspace,null,default);
+    internal static WorkspaceManifest ReadManifest(string workspace,string? expectedHash,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string path=Path.Combine(Path.GetFullPath(workspace),"workspace.json");
         Ordinary(path);
         using var file=File.OpenRead(path);
         if(file.Length>128L*1024*1024)throw new InvalidDataException("Workspace manifest too large.");
+        if(expectedHash!=null)
+        {
+            if(PipelinePaths.HashStream(file,token)!=expectedHash)throw new InvalidDataException("Manifest hash mismatch.");
+            file.Position=0;
+        }
         var m=JsonSerializer.Deserialize<WorkspaceManifest>(file,Json)??throw new InvalidDataException("Missing manifest.");
         if(m.SchemaVersion!=1||m.Format is not ("EXT" or "EROFS")||m.Entries==null||m.Entries.Count is <1 or >100000||m.ContentBytes<0)
             throw new InvalidDataException("Invalid workspace manifest.");
@@ -133,11 +140,13 @@ public static class ImageWorkspace
         bool hasRoot=false;
         foreach(var e in m.Entries)
         {
+            token.ThrowIfCancellationRequested();
             if(e==null||e.Node==null||!ValidLedgerPath(e.Path)||!paths.Add(e.Path))
                 throw new InvalidDataException("Invalid or duplicate manifest entry.");
             if(e.Path=="/"&&e.Node.Type==0x4000)hasRoot=true;
         }
         if(!hasRoot)throw new InvalidDataException("Missing workspace root.");
+        token.ThrowIfCancellationRequested();
         return m;
     }
     // Preserve virtual Linux names without allocating substrings for every component.

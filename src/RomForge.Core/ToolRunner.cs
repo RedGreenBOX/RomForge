@@ -87,9 +87,11 @@ public static class ToolRunner
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
+            // Wait for the process handle independently of redirected pipe completion.
+            // On Windows a terminating child can still hold its working directory.
+            try { process.WaitForExit(5000); } catch(InvalidOperationException) { }
             // Cleanup must not wait indefinitely for inherited output pipes.
             try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
-            try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
             if(error is OperationCanceledException&&deadline.IsCancellationRequested&&!cancellationToken.IsCancellationRequested)
                 throw new TimeoutException("External tool execution time limit exceeded.",error);
             throw;

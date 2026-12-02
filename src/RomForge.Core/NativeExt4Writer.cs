@@ -47,9 +47,8 @@ public static class NativeExt4Writer
         if(recipe.SchemaVersion!=1||recipe.MaxContentBytes<0||recipe.TimestampSeconds is <0 or >int.MaxValue)
             throw new InvalidDataException("Invalid native EXT4 recipe.");
         workspace=Path.GetFullPath(workspace);output=PipelinePaths.NewDirectory(output,workspace);
-        string manifestFile=Path.Combine(workspace,"workspace.json"),manifestHash=PipelinePaths.Hash(manifestFile,token);
-        if(manifestHash!=SuperBuildRecipe.Digest(recipe.ManifestSha256))throw new InvalidDataException("Manifest hash mismatch.");
-        var manifest=ImageWorkspace.ReadManifest(workspace);
+        string manifestFile=Path.Combine(workspace,"workspace.json"),manifestHash=SuperBuildRecipe.Digest(recipe.ManifestSha256);
+        var manifest=ImageWorkspace.ReadManifest(workspace,manifestHash,token);
         if(manifest.Format!="EXT"||!manifest.TraversalComplete||manifest.ContentBytes>recipe.MaxContentBytes)
             throw new NotSupportedException("Complete bounded EXT workspace required.");
         var layout=Ext4LayoutPlanner.PlanManifest(manifest,recipe.ImageBytes,token,recipe.WideDescriptors);
@@ -86,7 +85,7 @@ public static class NativeExt4Writer
                 {
                     if(e.ContentStatus!="link-recorded"||e.LinkBase64==null||n.Size is <1 or >4095)
                         throw new NotSupportedException("Unsupported link.");
-                    link=Convert.FromBase64String(e.LinkBase64);
+                    link=WorkspaceEncoding.Base64(e.LinkBase64,4095);
                     if((ulong)link.Length!=n.Size||link.Contains((byte)0)||
                         Convert.ToHexStringLower(SHA256.HashData(link))!=SuperBuildRecipe.Digest(e.Sha256))
                         throw new InvalidDataException("Link hash or size mismatch.");
@@ -434,9 +433,9 @@ public static class NativeExt4Writer
     private static byte[] EncodeAttrs(IReadOnlyList<WorkspaceXattr> attrs)
     {
         if(attrs.Count==0)return Array.Empty<byte>();
-        if(attrs.Count>128)throw new NotSupportedException("Too many external xattrs.");
+        WorkspaceEncoding.ValidateAttributes(attrs,128);
         byte[] result=new byte[Block];W32(result,0,0xea020000);W32(result,4,1);W32(result,8,1);
-        var rows=attrs.Select(a=>(Index:a.NamespaceIndex,Name:Convert.FromHexString(a.NameHex),Value:Convert.FromBase64String(a.ValueBase64)))
+        var rows=attrs.Select(a=>(Index:a.NamespaceIndex,Name:WorkspaceEncoding.Hex(a.NameHex,255),Value:WorkspaceEncoding.Base64(a.ValueBase64,Block)))
             .OrderBy(a=>a.Index).ThenBy(a=>a.Name.Length).ThenBy(a=>Convert.ToHexString(a.Name),StringComparer.Ordinal).ToArray();
         int pos=32,end=Block;uint blockHash=0;bool zeroHash=false;
         var names=new HashSet<(byte,string)>();

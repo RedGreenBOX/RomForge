@@ -11,6 +11,18 @@ internal static class FixedSuperChecks
         // Both slots have the same explicitly shared mapping.
         image.AsSpan(13312,1024).CopyTo(image.AsSpan(12288,1024));
         image.AsSpan(15360,1024).CopyTo(image.AsSpan(14336,1024));
+        var original=SuperMetadataReader.Read(new MemoryStream(image),1);
+        void RejectMetadata(SuperMetadata value)
+        {
+            try{SuperMetadataWriter.Encode(value);}
+            catch(InvalidDataException){return;}
+            throw new Exception("Invalid super metadata was serialized.");
+        }
+        var partition=original.Partitions.Single();
+        RejectMetadata(original with{Partitions=[partition,partition with{Name="vendor_a"}]});
+        RejectMetadata(original with{Groups=[original.Groups[0],original.Groups[0]]});
+        RejectMetadata(original with{Devices=[original.Devices[0],original.Devices[0]]});
+        RejectMetadata(original with{Partitions=[partition with{Extents=[new(ulong.MaxValue,1,0,0)]}]});
         byte[] payload=Enumerable.Repeat((byte)0x5a,4096).ToArray();
         var dir=Directory.CreateTempSubdirectory("romforge-fixed-super-");
         string P(string n)=>Path.Combine(dir.FullName,n);

@@ -14,8 +14,8 @@ public static class FixedSuperBuilder
         string expectedSourceSha256,IReadOnlyList<SuperReplacement> replacements,CancellationToken token=default)
     {
         if(maxBytes<=0||replacements.Count is <1 or >128)throw new ArgumentException("Invalid build limits.");
-        source=Path.GetFullPath(source);output=Path.GetFullPath(output);
-        if(Path.Exists(output))throw new IOException("Destination already exists.");
+        token.ThrowIfCancellationRequested();
+        source=Path.GetFullPath(source);output=PipelinePaths.NewDirectory(output);
         byte[] expectedSource=Digest(expectedSourceSha256);
         RejectLink(source);
         await using var input=File.OpenRead(source);
@@ -144,7 +144,6 @@ public static class FixedSuperBuilder
     }
     private static void RejectLink(string file)
     {
-        if((File.GetAttributes(file)&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
-            throw new InvalidDataException("Expected ordinary source file.");
+        ImageWorkspace.Ordinary(file);
     }
 }
