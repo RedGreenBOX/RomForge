@@ -26,11 +26,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends e2fsprogs erofs-utils
           dpkg-query -W e2fsprogs erofs-utils
       - name: Build reference test harness
-        run: dotnet build tests/RomForge.Smoke/RomForge.Smoke.csproj -c Release
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force ci-diagnostics | Out-Null
+          dotnet build tests/RomForge.Smoke/RomForge.Smoke.csproj -c Release 2>&1 | Tee-Object -FilePath ci-diagnostics/build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare with independent reference tools
         shell: bash
         env:
           REFERENCE_KIND: ${{ matrix.tool }}
         run: |
           root=$(mktemp -d "$RUNNER_TEMP/romforge-reference-XXXXXX")
-          bash tests/reference-tools.sh "$REFERENCE_KIND" "$root"
+          set -o pipefail
+          bash tests/reference-tools.sh "$REFERENCE_KIND" "$root" 2>&1 | tee ci-diagnostics/reference.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: reference-diagnostics-${{ matrix.tool }}
+          path: ci-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14

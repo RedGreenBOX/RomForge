@@ -25,10 +25,22 @@ jobs:
         with:
           dotnet-version: '11.0.x'
       - name: Run correctness-checked benchmarks
-        run: dotnet run --project tests/RomForge.Smoke -c Release -- --benchmark benchmark/results.json
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force ci-diagnostics | Out-Null
+          dotnet run --project tests/RomForge.Smoke -c Release -- --benchmark benchmark/results.json 2>&1 | Tee-Object -FilePath ci-diagnostics/benchmark.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: performance-${{ matrix.os }}
           path: benchmark/results.json
           if-no-files-found: error
           retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: benchmark-diagnostics-${{ matrix.os }}
+          path: ci-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14

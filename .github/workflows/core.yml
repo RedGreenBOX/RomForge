@@ -31,9 +31,30 @@ jobs:
       - name: SDK diagnostics
         run: dotnet --info
       - name: Build smoke project
-        run: dotnet build tests/RomForge.Smoke/RomForge.Smoke.csproj --configuration Release
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force ci-diagnostics | Out-Null
+          dotnet build tests/RomForge.Smoke/RomForge.Smoke.csproj --configuration Release 2>&1 | Tee-Object -FilePath ci-diagnostics/build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run all smoke groups
-        run: dotnet run --project tests/RomForge.Smoke/RomForge.Smoke.csproj --configuration Release --no-build
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force ci-diagnostics | Out-Null
+          dotnet run --project tests/RomForge.Smoke/RomForge.Smoke.csproj --configuration Release --no-build 2>&1 | Tee-Object -FilePath ci-diagnostics/smoke.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Dependency vulnerability inventory
+        shell: pwsh
+        run: |
+          dotnet package list --project src/RomForge.Core/RomForge.Core.csproj --include-transitive --vulnerable --format json | Tee-Object -FilePath ci-diagnostics/core-vulnerabilities.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet package list --project src/RomForge.Core/RomForge.Core.csproj --include-transitive --format json | Tee-Object -FilePath ci-diagnostics/core-dependencies.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        run: dotnet package list --project src/RomForge.Core/RomForge.Core.csproj --include-transitive --vulnerable --format json
+        with:
+          name: core-diagnostics-${{ matrix.os }}
+          path: ci-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14

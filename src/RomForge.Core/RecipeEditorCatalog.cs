@@ -96,6 +96,33 @@ public static class RecipeEditorCatalog
         D<AvbSigningRecipe>("avb-sign","Подпись AVB","avb-sign-hash.json")
     ];
     public static RecipeDefinition For(string id)=>All.Single(x=>x.Id==id);
+    // Include hidden optional subtrees; reject the whole form rather than dropping rows.
+    public static int CountEditorFields(RecipeField field,JsonNode? value,int limit)
+    {
+        int count=0;
+        void Walk(RecipeField current,JsonNode? node)
+        {
+            if(count>=limit)throw new InvalidDataException("Recipe exceeds editor field budget.");
+            count++;
+            if(current.Optional)
+            {
+                Walk(current with{Optional=false},node??current.NewValue(true));
+                return;
+            }
+            if(current.Item!=null)
+            {
+                if(node is JsonArray array)
+                {
+                    if(array.Count>512)throw new InvalidDataException("Recipe exceeds editor list budget.");
+                    foreach(var item in array)Walk(current.Item,item);
+                }
+                return;
+            }
+            foreach(var child in current.Children)
+                Walk(child,node is JsonObject obj?obj[child.Name]:child.NewValue());
+        }
+        Walk(field,value);return count;
+    }
     public static JsonObject Read(RecipeDefinition definition,string path)
     {
         ImageWorkspace.Ordinary(path);

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using System.Security.Cryptography;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
@@ -18,9 +17,9 @@ internal sealed class RecipeEditorWindow : UserControl
     private readonly ScrollViewer scroll;
     private readonly string? original;
     private readonly Action<string> completed;
-    private RecipeDefinition definition;
+    private readonly RecipeDefinition definition;
     private Editor? editor;
-    private bool busy,closed,initializing=true;
+    private bool busy,closed;
     private readonly UiOperation operation=new();
     private int controls;
     private const int MaxControls=4096;
@@ -56,29 +55,52 @@ internal sealed class RecipeEditorWindow : UserControl
         var cancel=new Button{Content="Закрыть"};buttons.Children.Add(save);buttons.Children.Add(cancel);bottom.Children.Add(buttons);Grid.SetRow(bottom,2);root.Children.Add(bottom);
         Content=root;
         open.Click+=async(_,_)=>await Open();
-        example.Click+=(_,_)=>Try(()=>LoadExample());
+        example.Click+=async(_,_)=>await LoadInitialAsync(false);
         empty.Click+=(_,_)=>Try(()=>Render(definition.Root.NewValue()!));
         save.Click+=async(_,_)=>await Save();
         cancel.Click+=(_,_)=>{if(!busy)returnToOperations();};
-        initializing=false;
-        Try(()=>{if(!string.IsNullOrWhiteSpace(original)&&File.Exists(original))Render(RecipeEditorCatalog.Read(definition,original));else LoadExample();});
+        Loaded+=InitialLoad;
     }
     private void Try(Action action)
     {
-        if(busy||closed||initializing)return;
+        if(busy||closed)return;
         try{action();}catch(Exception e){status.Text=e.Message;}
     }
-    private void LoadExample()
+    private async void InitialLoad(object sender,RoutedEventArgs e)
     {
-        string? name=definition.Example;
-        string path=name==null?"":Path.Combine(AppContext.BaseDirectory,"examples",name);
-        Render(File.Exists(path)?RecipeEditorCatalog.Read(definition,path):definition.Root.NewValue()!);
-        status.Text="Шаблон — не готовый рецепт. Проверьте все пути, лимиты и контрольные суммы.";
+        Loaded-=InitialLoad;
+        await LoadInitialAsync(true);
+    }
+    private async Task LoadInitialAsync(bool preferOriginal)
+    {
+        if(busy||closed)return;
+        SetBusy(true);status.Text="Загрузка рецепта…";
+        try
+        {
+            using var work=operation.Begin();
+            var loaded=await work.Run(token=>
+            {
+                token.ThrowIfCancellationRequested();
+                bool useOriginal=preferOriginal&&!string.IsNullOrWhiteSpace(original)&&File.Exists(original);
+                string path=useOriginal?original!:definition.Example==null?"":Path.Combine(AppContext.BaseDirectory,"examples",definition.Example);
+                var value=File.Exists(path)?RecipeEditorCatalog.Read(definition,path):definition.Root.NewValue()!;
+                RecipeEditorCatalog.CountEditorFields(definition.Root,value,MaxControls);
+                return (Value:value,Original:useOriginal);
+            });
+            if(closed)return;
+            Render(loaded.Value);
+            if(!loaded.Original)status.Text="Шаблон — не готовый рецепт. Проверьте все пути, лимиты и контрольные суммы.";
+        }
+        catch(Exception e){if(!closed)status.Text=e.Message;}
+        finally{if(!closed)SetBusy(false);}
     }
     private void Render(JsonNode value)
     {
-        controls=0;
-        var built=Build(definition.Root,value,"Параметры",true);
+        RecipeEditorCatalog.CountEditorFields(definition.Root,value,MaxControls);
+        int previous=controls;controls=0;
+        Editor built;
+        try{built=Build(definition.Root,value,"Параметры",true);}
+        catch{controls=previous;throw;}
         form.Children.Clear();form.Children.Add(built.View);editor=built;
         status.Text="Готово к редактированию.";
     }
@@ -116,8 +138,12 @@ internal sealed class RecipeEditorWindow : UserControl
             panel.Children.Add(list);
             void Add(JsonNode? item)
             {
-                if(entries.Count>=512||controls>=MaxControls){status.Text="Достигнут лимит списка.";return;}
-                var child=Build(field.Item,item,"Элемент");
+                if(entries.Count>=512)throw new InvalidDataException("Достигнут лимит списка.");
+                RecipeEditorCatalog.CountEditorFields(field.Item,item,MaxControls-controls);
+                int previous=controls;
+                Editor child;
+                try{child=Build(field.Item,item,"Элемент");}
+                catch{controls=previous;throw;}
                 var row=new StackPanel{Spacing=6};row.Children.Add(child.View);
                 var remove=new Button{Content="Удалить элемент"};
                 remove.Click+=(_,_)=>{entries.Remove(child);list.Children.Remove(row);};

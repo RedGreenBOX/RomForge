@@ -35,7 +35,12 @@ jobs:
       - name: SDK diagnostics
         run: dotnet --info
       - name: Run core smoke tests
-        run: dotnet run --project tests/RomForge.Smoke -c Release
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force ci-diagnostics | Out-Null
+          dotnet run --project tests/RomForge.Smoke -c Release 2>&1 | Tee-Object -FilePath ci-diagnostics/windows-smoke.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish Windows GUI and build installers
         shell: pwsh
         run: |
@@ -46,7 +51,8 @@ jobs:
             $rid = $target.Rid
             $platform = $target.Platform
             $output = "gui-out/$rid"
-            dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r $rid "-p:Platform=$platform" --self-contained true -o $output
+            dotnet publish src/RomForge.App/RomForge.App.csproj -c Release -r $rid "-p:Platform=$platform" --self-contained true -o $output 2>&1 | Tee-Object -FilePath "ci-diagnostics/publish-$rid.txt"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (!(Test-Path "$output/RomForge.exe")) { throw "Missing GUI executable for $rid" }
             ./installer/Check-Publish.ps1 -Source $output
             ./installer/Copy-Crt.ps1 -Architecture ($rid.Substring(4)) -Source $output
@@ -75,6 +81,13 @@ jobs:
           path: symbols/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Windows dependency inventory
+        shell: pwsh
+        run: |
+          dotnet package list --project src/RomForge.App/RomForge.App.csproj --include-transitive --format json > ci-diagnostics/app-dependencies.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet package list --project src/RomForge.App/RomForge.App.csproj --include-transitive --vulnerable --format json > ci-diagnostics/app-vulnerabilities.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify x64 installer, GUI launch and uninstall
         shell: pwsh
         run: ./installer/Verify.ps1 -Installer dev/RomForge-Setup-x64.exe -Source gui-out/win-x64
@@ -135,3 +148,10 @@ jobs:
             gh release create dev "${assets[@]}" --target "$GITHUB_SHA" \
               --title 'RomForge Dev' --prerelease --latest=false --notes "Built from $GITHUB_SHA. Includes self-contained graphical EXE installers for x64 and ARM64. No archive extraction required. Unsigned development builds. Verify SHA256SUMS.txt. Experimental; not approved for flashing."
           fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-dev-diagnostics
+          path: ci-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
@@ -15,7 +14,6 @@ public sealed partial class ProjectWindow : UserControl
     private bool executed;
     private readonly UiOperation operation=new();
     private ProjectAnalysis? snapshot;
-    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
 
     private readonly Window owner;
     internal bool IsBusy=>operation.IsRunning||picking;
