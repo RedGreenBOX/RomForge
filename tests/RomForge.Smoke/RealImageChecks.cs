@@ -14,17 +14,37 @@ internal static class RealImageChecks
         if(value==null||value.Length!=64||!value.All(Uri.IsHexDigit))throw new InvalidDataException("Expected SHA-256 pin.");
         return value.ToLowerInvariant();
     }
-    static string Hash(Stream input,CancellationToken token)
+    static void CheckParents(string path)
     {
+        for(var directory=Directory.GetParent(path);directory!=null;directory=directory.Parent)
+            if((directory.Attributes&FileAttributes.ReparsePoint)!=0)
+                throw new InvalidDataException("Linked parent directory.");
+    }
+    static void CheckFile(string path)
+    {
+        if((File.GetAttributes(path)&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+            throw new InvalidDataException("Expected ordinary file.");
+        CheckParents(path);
+    }
+    static string Hash(Stream input,long bytes,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer=new byte[1024*1024];
-        int n;
-        while((n=input.Read(buffer))!=0){token.ThrowIfCancellationRequested();hash.AppendData(buffer,0,n);}
-        token.ThrowIfCancellationRequested();return Convert.ToHexStringLower(hash.GetHashAndReset());
+        while(bytes>0)
+        {
+            token.ThrowIfCancellationRequested();
+            int n=(int)Math.Min(bytes,buffer.Length);
+            input.ReadExactly(buffer.AsSpan(0,n));hash.AppendData(buffer,0,n);bytes-=n;
+        }
+        token.ThrowIfCancellationRequested();
+        if(input.ReadByte()!=-1)throw new InvalidDataException("Input grew during hashing.");
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
     internal static async Task RunFile(string recipePath,string reportPath,CancellationToken token)
     {
         recipePath=Path.GetFullPath(recipePath);reportPath=Path.GetFullPath(reportPath);
+        CheckFile(recipePath);CheckParents(reportPath);
         using var config=File.OpenRead(recipePath);
         if(config.Length>64*1024)throw new InvalidDataException("Real image recipe too large.");
         var recipe=await JsonSerializer.DeserializeAsync<Recipe>(config,Json,token)??throw new InvalidDataException("Missing recipe.");
@@ -58,12 +78,12 @@ internal static class RealImageChecks
         if(recipe.Partition!=null&&(recipe.Partition.Length is <1 or >128||!recipe.Partition.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')))
             throw new InvalidDataException("Invalid partition name.");
         string source=Path.GetFullPath(recipe.Source);
-        ImageWorkspace.Ordinary(source);
+        CheckFile(source);
         using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.RandomAccess);
         long length=input.Length;
         if(length<=0||length>recipe.MaxInputBytes)throw new InvalidDataException("Input exceeds budget.");
         var timer=Stopwatch.StartNew();
-        if(Hash(input,token)!=expected)throw new InvalidDataException("Source SHA-256 mismatch.");
+        if(Hash(input,length,token)!=expected)throw new InvalidDataException("Source SHA-256 mismatch.");
         input.Position=0;
         byte[] prefix=new byte[12288];
         int n=input.ReadAtLeast(prefix,prefix.Length,false);
@@ -77,7 +97,7 @@ internal static class RealImageChecks
         {
             case "sparse":
                 if(sparse==null)throw new InvalidDataException("Expected sparse image.");
-                evidence=new{crc32=sparse.Crc32.ToString("x8"),logicalSha256=Hash(view,token),status="decoded"};
+                evidence=new{crc32=sparse.Crc32.ToString("x8"),logicalSha256=Hash(view,logical,token),status="decoded"};
                 break;
             case "ext4": case "erofs":
                 var reader=new VirtualImageReader(view);
@@ -131,7 +151,7 @@ internal static class RealImageChecks
             default:throw new InvalidDataException("Unknown image kind.");
         }
         input.Position=0;
-        if(Hash(input,token)!=expected||input.Length!=length)throw new InvalidDataException("Source changed during inspection.");
+        if(Hash(input,length,token)!=expected||input.Length!=length)throw new InvalidDataException("Source changed during inspection.");
         timer.Stop();
         return new{schemaVersion=1,recipe.Kind,physicalKind=physicalKind.ToString(),sourceSha256=expected,inputBytes=length,
             logicalBytes=logical,elapsedMilliseconds=timer.Elapsed.TotalMilliseconds,evidence,flashEnabled=false};
