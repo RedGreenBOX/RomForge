@@ -45,7 +45,7 @@ public sealed class PipelineWindow : UserControl
         var scroll=new ScrollViewer{Content=form};Grid.SetRow(scroll,1);root.Children.Add(scroll);
         var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12};
         bottom.Children.Add(cancel);bottom.Children.Add(status);Grid.SetRow(bottom,2);root.Children.Add(bottom);
-        Content=root;cancel.Click+=(_,_)=>running?.Cancel();
+        Content=root;cancel.Click+=(_,_)=>{if(running==null)return;cancel.IsEnabled=false;status.Text="Запрошена отмена…";running.Cancel();};
         Heading("1. Реестр внешних инструментов");
         foreach(string id in new[]{"mkfs.erofs","mke2fs","e2fsdroid"})
         {
@@ -53,9 +53,9 @@ public sealed class PipelineWindow : UserControl
             tools.Add(id,(exe,hash));AsyncButton("Выбрать "+id,()=>Pick(exe,false));
         }
         registryPath=Field("Путь JSON-реестра");
-        Button("Загрузить реестр",()=>Try(()=>LoadRegistry()));
+        AsyncButton("Загрузить реестр",LoadRegistry);
         AsyncButton("Проверить SHA-256",()=>{var registry=Registry();return Run(t=>Task.FromResult(registry.Verify(t)),Show);});
-        Button("Сохранить новый реестр",()=>Try(()=>{Registry().SaveNew(Absolute(registryPath));status.Text="Реестр сохранён";}));
+        AsyncButton("Сохранить новый реестр",SaveRegistry);
         Heading("2. Исходный Super и лимиты");
         super=Field("RAW Super");AsyncButton("Выбрать Super",()=>Pick(super,false));
         slot=Field("Слот","0");superLimit=Field("Лимит Super, ГиБ","32");reserve=Field("Резерв, МиБ","1024");
@@ -111,12 +111,20 @@ public sealed class PipelineWindow : UserControl
     }
     private ToolRegistry Registry()=>ToolRegistry.Validate(new(1,tools.Where(x=>x.Value.Path.Text.Trim().Length!=0||x.Value.Hash.Text.Trim().Length!=0)
         .Select(x=>new RegisteredTool(x.Key,new(Absolute(x.Value.Path),x.Value.Hash.Text.Trim()))).ToArray()));
-    private void LoadRegistry()
+    private async Task LoadRegistry()
     {
-        var r=ToolRegistry.ReadFile(Absolute(registryPath));
-        foreach(var p in tools.Values){p.Path.Text="";p.Hash.Text="";}
-        foreach(var t in r.Tools){tools[t.Id].Path.Text=t.Spec.Executable;tools[t.Id].Hash.Text=t.Spec.Sha256;}
-        status.Text="Реестр загружен; проверьте SHA-256.";
+        string path=Absolute(registryPath);
+        await RunWork(t=>Task.FromResult(ToolRegistry.ReadFile(path)),r=>
+        {
+            if(r.Tools.Any(t=>!tools.ContainsKey(t.Id)))throw new InvalidDataException("Неизвестный инструмент в реестре.");
+            foreach(var p in tools.Values){p.Path.Text="";p.Hash.Text="";}
+            foreach(var t in r.Tools){tools[t.Id].Path.Text=t.Spec.Executable;tools[t.Id].Hash.Text=t.Spec.Sha256;}
+        },"Реестр загружен; проверьте SHA-256.");
+    }
+    private async Task SaveRegistry()
+    {
+        var registry=Registry();string path=Absolute(registryPath);
+        await RunWork(t=>{t.ThrowIfCancellationRequested();registry.SaveNew(path);return Task.FromResult(true);},_=>{},"Реестр сохранён");
     }
     private void AddJob()
     {
@@ -149,12 +157,14 @@ public sealed class PipelineWindow : UserControl
         finally{picking=false;if(!closed)SetFormEnabled(true);}
     }
     private void Show(string value)=>report.Text=value;
-    private async Task Run<T>(Func<CancellationToken,Task<T>> action,Action<string> display)
+    private Task Run<T>(Func<CancellationToken,Task<T>> action,Action<string> display)
+        =>RunWork(async t=>ReportOutput.PreviewOnly((await action(t))!,t),display,"Готово. Не для прошивки.");
+    private async Task RunWork<T>(Func<CancellationToken,Task<T>> action,Action<T> display,string completed)
     {
         if(closed||running!=null||picking)return;
         using var cts=new CancellationTokenSource();running=cts;SetFormEnabled(false);cancel.IsEnabled=true;
         status.Text="Выполняется…";
-        try{var value=await Task.Run(async()=>ReportOutput.PreviewOnly((await action(cts.Token))!,cts.Token),cts.Token);if(!closed){display(value);status.Text="Готово. Не для прошивки.";}}
+        try{var value=await Task.Run(()=>action(cts.Token),cts.Token);if(!closed){display(value);status.Text=completed;}}
         catch(OperationCanceledException){if(!closed)status.Text="Отменено";}
         catch(Exception e){if(!closed)status.Text=e.Message;}
         finally{running=null;if(!closed){SetFormEnabled(true);cancel.IsEnabled=false;}}

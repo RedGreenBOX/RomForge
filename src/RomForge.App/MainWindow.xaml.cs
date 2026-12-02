@@ -127,7 +127,11 @@ public sealed partial class MainWindow : Window
     }
     private void ShowPage(string tag,FrameworkElement? page)
     {
-        if(activePage=="images"&&tag!="images")tools?.ReleaseImage();
+        if(activePage=="images"&&tag!="images")
+        {
+            if(tools?.IsBusy==true)throw new InvalidOperationException("Сначала завершите операцию с образом.");
+            tools?.ReleaseImage();
+        }
         PageHost.Children.Clear();
         if(page!=null)PageHost.Children.Add(page);
         PageHost.Visibility=page==null?Visibility.Collapsed:Visibility.Visible;
@@ -138,7 +142,16 @@ public sealed partial class MainWindow : Window
     private void LoadTheme()
     {
         int index=0;
-        try{if(File.Exists(ThemePath)&&int.TryParse(File.ReadAllText(ThemePath),out int value)&&value is >=0 and <=2)index=value;}
+        try
+        {
+            // Theme is a single digit; never load an unbounded local file at startup.
+            using var file=new FileStream(ThemePath,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length<=16)
+            {
+                using var reader=new StreamReader(file);
+                if(int.TryParse(reader.ReadToEnd(),out int value)&&value is >=0 and <=2)index=value;
+            }
+        }
         catch(IOException){}catch(UnauthorizedAccessException){}
         ThemeChoice.SelectedIndex=index;
         ApplyTheme(index);

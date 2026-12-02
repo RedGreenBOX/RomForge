@@ -100,7 +100,9 @@ public sealed partial class ProjectWindow : UserControl
         {
             var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");InitPicker(picker);
             var file=await picker.PickSingleFileAsync();if(file==null||closed)return;
-            var p=PortProject.ReadFile(file.Path);
+            string path=file.Path;
+            var p=await Task.Run(()=>PortProject.ReadFile(path));
+            if(closed)return;
             if(p.MaxBytes%(1024L*1024*1024)!=0||p.MaxBytes/(1024L*1024*1024)>1024)
                 throw new InvalidDataException("GUI принимает лимиты в целых ГиБ до 1024.");
             ProjectName.Text=p.Name;ProfilePath.Text=p.ProfileFile;AdapterPath.Text=p.AdapterFile;
@@ -112,13 +114,14 @@ public sealed partial class ProjectWindow : UserControl
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
     }
-    private void SaveProject(object sender,RoutedEventArgs e)
+    private async void SaveProject(object sender,RoutedEventArgs e)
     {
         if(closed||running!=null||picking)return;
         try
         {
             if(!Path.IsPathFullyQualified(ProjectFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь файла проекта.");
-            Capture().SaveNew(ProjectFile.Text.Trim());Status.Text="Проект сохранён";
+            var project=Capture();string path=ProjectFile.Text.Trim();
+            await RunFileAction(t=>{t.ThrowIfCancellationRequested();project.SaveNew(path);return "Проект сохранён";});
         }
         catch(Exception error){Status.Text=error.Message;}
     }
@@ -146,37 +149,52 @@ public sealed partial class ProjectWindow : UserControl
         var items=Candidates.SelectedItems.OfType<CandidateRow>().ToArray();
         SelectionSummary.Text=$"Выбрано: {items.Length}; {items.Sum(x=>(decimal)x.Bytes)/(1024*1024*1024):F2} ГиБ";
     }
-    private void SaveRecipe(object sender,RoutedEventArgs e)
+    private async void SaveRecipe(object sender,RoutedEventArgs e)
     {
         if(closed||running!=null||picking)return;
         try
         {
             if(!Path.IsPathFullyQualified(RecipeFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь рецепта.");
-            ProjectPlanner.SaveRecipe(CurrentAnalysis(),Selected(),RecipeFile.Text.Trim());Status.Text="Рецепт сохранён";
+            var current=CurrentAnalysis();var selected=Selected();string path=RecipeFile.Text.Trim();
+            await RunFileAction(t=>{t.ThrowIfCancellationRequested();ProjectPlanner.SaveRecipe(current,selected,path);return "Рецепт сохранён";});
         }
         catch(Exception error){Status.Text=error.Message;}
     }
+    private async Task RunFileAction(Func<CancellationToken,string> action)
+    {
+        if(closed||running!=null||picking)return;
+        using var cts=new CancellationTokenSource();running=cts;RefreshButtons();
+        Status.Text="Выполняется…";
+        try
+        {
+            string message=await Task.Run(()=>action(cts.Token),cts.Token);
+            if(!closed)Status.Text=message;
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{running=null;if(!closed)RefreshButtons();}
+    }
     private async void Next(object sender,RoutedEventArgs e)
     {
-        if(running!=null||picking||executed)return;
-        if(step==2)
-        {
-            try
-            {
-                var current=CurrentAnalysis();
-                var recipe=ProjectPlanner.CreateRecipe(current,Selected());
-                Review.Text=current.Project.AutoFirmware
-                    ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),flashApproved=false})
-                    :ReportOutput.PreviewOnly(recipe);
-                ShowStep(3);Status.Text="Проверьте рецепт";
-            }
-            catch(Exception error){Status.Text=error.Message;}
-            return;
-        }
+        if(closed||running!=null||picking||executed)return;
         using var cts=new CancellationTokenSource();running=cts;RefreshButtons();
         try
         {
-            if(step==1)
+            if(step==2)
+            {
+                var current=CurrentAnalysis();var selected=Selected();
+                Status.Text="Формирование рецепта…";
+                string preview=await Task.Run(()=>
+                {
+                    var recipe=ProjectPlanner.CreateRecipe(current,selected);
+                    return current.Project.AutoFirmware
+                        ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),flashApproved=false},cts.Token)
+                        :ReportOutput.PreviewOnly(recipe,cts.Token);
+                },cts.Token);
+                if(closed)return;
+                Review.Text=preview;ShowStep(3);Status.Text="Проверьте рецепт";
+            }
+            else if(step==1)
             {
                 var p=Capture();snapshot=null;
                 Status.Text="Анализ источников…";

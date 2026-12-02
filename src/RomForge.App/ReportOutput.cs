@@ -48,10 +48,23 @@ internal sealed class ReportOutput:IDisposable
     }
     internal async Task SaveAsync(string path,CancellationToken token=default)
     {
-        full.Position=0;
-        await using var target=new FileStream(path,FileMode.Create,FileAccess.Write,FileShare.None,65536,FileOptions.Asynchronous);
-        await full.CopyToAsync(target,65536,token).ConfigureAwait(false);
-        await target.FlushAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        path=Path.GetFullPath(path);
+        string temporary=path+"."+Guid.NewGuid().ToString("N")+".partial";
+        bool created=false;
+        try
+        {
+            full.Position=0;
+            await using(var target=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.Asynchronous))
+            {
+                created=true;
+                await full.CopyToAsync(target,65536,token).ConfigureAwait(false);
+                await target.FlushAsync(token).ConfigureAwait(false);
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary,path,true);created=false;
+        }
+        finally{if(created)File.Delete(temporary);}
     }
     internal static string PreviewOnly(object value,CancellationToken token=default)
     {

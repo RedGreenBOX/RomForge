@@ -27,6 +27,11 @@ internal static class ReportOutputChecks
             Check(document.RootElement.GetProperty("data").GetString()==data);
             await full.SaveAsync(path);
             Check(new FileInfo(path).Length==full.Bytes);
+            await File.WriteAllTextAsync(path,"previous");
+            try{await full.SaveAsync(path,new CancellationToken(true));throw new Exception("Save cancellation ignored.");}
+            catch(OperationCanceledException){}
+            Check(await File.ReadAllTextAsync(path)=="previous");
+            Check(!dir.EnumerateFiles("*.partial").Any());
         }
         finally{dir.Delete(true);}
         try{await ReportOutput.CreateAsync(small,new CancellationToken(true));throw new Exception("Cancellation ignored.");}
