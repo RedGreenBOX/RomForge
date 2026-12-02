@@ -30,3 +30,5 @@ The default desktop workspace is a universal port preparation wizard. Device and
 The wizard also accepts supported full OTA payloads, ZIP/TAR archives with partition images, or already extracted folders. Archive imports are staged into a new workspace next to the selected source. Incremental OTA, unsupported filesystems and unsupported partition layouts remain explicit limitations.
 
 The advanced operation catalog now supports live search by operation name. The image browser opens selected IMG and Super files automatically; extraction can select an output folder. The Super builder organizes native jobs, optional external tools and filesystem options into collapsible sections. No tool was removed.
+
+Automatic source analysis also recognizes partition-scoped Android build properties and sparse system images. Single-device raw/sparse super.img import extracts supported logical partitions without expanding the entire container. Conflicting populated A/B copies or metadata slots require explicit advanced selection. Hardware and OEM compatibility still require independent review.

@@ -67,3 +67,5 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 - [x] Add direct source archive / full payload import to the wizard using existing bounded native extractors and transactional workspace creation (CI pending).
 
 - [x] Simplify advanced desktop pages: searchable operation catalog, automatic image opening, optional external tools, grouped Super options and clearer navigation (Windows UI verification pending).
+
+- [x] Extend vendor-neutral identity resolution, Android version parsing, sparse system metadata and single-device raw/sparse Super source import. Reject ambiguous slots and conflicting identity evidence; add synthetic regression fixtures (CI pending).

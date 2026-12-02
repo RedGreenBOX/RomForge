@@ -64,13 +64,13 @@ public sealed partial class ProjectWindow
         var config=new StackPanel{Spacing=12};ConfigPage.Content=config;host.Children.Add(ConfigPage);
         var sources=new StackPanel{Spacing=10};
         sources.Children.Add(Heading("Исходные прошивки"));
-        BasePath=new TextBox{Header="1. База для вашего устройства",PlaceholderText="ZIP / TAR / payload.bin или папка IMG"};
+        BasePath=new TextBox{Header="1. База для вашего устройства",PlaceholderText="ZIP / TAR / payload.bin / super.img или папка IMG"};
         sources.Children.Add(PathRow(BasePath,"base"));
         sources.Children.Add(Hint("Сохраняет аппаратную часть и ядро целевого устройства."));
-        DonorPath=new TextBox{Header="2. Прошивка-донор",PlaceholderText="ZIP / TAR / payload.bin или папка IMG"};
+        DonorPath=new TextBox{Header="2. Прошивка-донор",PlaceholderText="ZIP / TAR / payload.bin / super.img или папка IMG"};
         sources.Children.Add(PathRow(DonorPath,"donor"));
         sources.Children.Add(Hint("Из неё берутся системные компоненты."));
-        StockPath=new TextBox{Header="3. Заводская прошивка устройства",PlaceholderText="ZIP / TAR / payload.bin или папка IMG"};
+        StockPath=new TextBox{Header="3. Заводская прошивка устройства",PlaceholderText="ZIP / TAR / payload.bin / super.img или папка IMG"};
         sources.Children.Add(PathRow(StockPath,"stock"));
         sources.Children.Add(Hint("Нужна для проверки устройства и оригинальных компонентов."));
         sources.Children.Add(Hint("Архивы распаковываются в новую рабочую папку рядом с исходным файлом."));

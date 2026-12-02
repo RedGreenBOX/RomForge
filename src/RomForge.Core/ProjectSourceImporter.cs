@@ -35,6 +35,26 @@ public static class ProjectSourceImporter
                     used=checked(used+result.Bytes);
                 }
             }
+            var super=imported.Files.Where(f=>f.FileName.Equals("super.img",StringComparison.OrdinalIgnoreCase)).SingleOrDefault();
+            if(super!=null)
+            {
+                string superPath=Path.Combine(rom,super.FileName);
+                await using var source=new FileStream(superPath,FileMode.Open,FileAccess.Read,FileShare.Read);
+                using var sparse=super.Kind==ImageKind.Sparse?SparseImageStream.Open(source,maxBytes,token,leaveOpen:true):null;
+                Stream image=sparse??(Stream)source;
+                var partitions=ChooseSuperPartitions(image,role,token);
+                foreach(var (name,partition) in partitions)
+                {
+                    if(partition.SizeBytes>(ulong)(maxBytes-used))throw new InvalidDataException("Source workspace size limit exceeded.");
+                    string target=Path.Combine(rom,name+".img");
+                    if(Directory.EnumerateFiles(rom).Any(f=>Path.GetFileName(f).Equals(name+".img",StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidDataException("Duplicate direct and Super partition: "+name);
+                    await using var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    await SuperPartitionExtractor.CopyAsync(image,partition,output,token);
+                    if((ulong)output.Length!=partition.SizeBytes)throw new InvalidDataException("Super extraction length mismatch.");
+                    used=checked(used+(long)partition.SizeBytes);
+                }
+            }
             if(!Directory.EnumerateFiles(rom).Any(f=>Path.GetExtension(f).Equals(".img",StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("No supported partition images for this source.");
             token.ThrowIfCancellationRequested();
@@ -42,5 +62,35 @@ public static class ProjectSourceImporter
             return destination;
         }
         finally{if(Directory.Exists(staging))Directory.Delete(staging,true);}
+    }
+
+    private static IReadOnlyDictionary<string,SuperPartition> ChooseSuperPartitions(Stream image,string role,CancellationToken token)
+    {
+        var geometry=SuperGeometryReader.Read(image);
+        Dictionary<string,SuperPartition>? chosen=null;
+        for(uint slot=0;slot<geometry.MetadataSlotCount;slot++)
+        {
+            token.ThrowIfCancellationRequested();
+            SuperMetadata metadata;
+            try{metadata=SuperMetadataReader.Read(image,slot);}
+            catch(InvalidDataException){continue;}
+            if(metadata.Devices.Count!=1)throw new NotSupportedException("Multi-device Super is not supported by automatic import.");
+            var rows=new Dictionary<string,SuperPartition>(StringComparer.OrdinalIgnoreCase);
+            foreach(var p in metadata.Partitions)
+            {
+                if(p.SizeBytes==0)continue;
+                string name=p.Name;
+                if(name.EndsWith("_a",StringComparison.Ordinal)||name.EndsWith("_b",StringComparison.Ordinal))name=name[..^2];
+                if(!PortPlanner.IsSourcePartition(name,role))continue;
+                if(!rows.TryAdd(name,p))throw new InvalidDataException("Both A/B copies are populated; choose a slot with the advanced Super tools.");
+            }
+            if(rows.Count==0)continue;
+            if(chosen==null){chosen=rows;continue;}
+            if(chosen.Count!=rows.Count||chosen.Any(row=>!rows.TryGetValue(row.Key,out var other)||
+                row.Value.Name!=other.Name||row.Value.SizeBytes!=other.SizeBytes||
+                !row.Value.Extents.SequenceEqual(other.Extents)))
+                throw new InvalidDataException("Super metadata slots disagree; use the advanced Super tools to select a slot.");
+        }
+        return chosen??throw new InvalidDataException("No supported logical partitions found in Super.");
     }
 }

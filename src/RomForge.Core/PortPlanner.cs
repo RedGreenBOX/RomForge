@@ -41,16 +41,15 @@ public static class PortPlanner
         string Required(int i,string key)
         {
             var p=sources[i].Properties;
-            if(p==null||p.Conflicts.Count!=0||p.UnresolvedDirectives.Count!=0||p.Get(key) is not {Length:>0} value)
+            if(p==null||p.Conflicts.Count!=0||p.UnresolvedDirectives.Count!=0||AndroidSourceIdentity.Value(p,key) is not {Length:>0} value)
                 throw new InvalidDataException(sources[i].Role+": cannot determine "+key+". Supply a valid build.prop or supported system.img.");
             return value;
         }
         int Android(int i)
         {
-            if(!int.TryParse(Required(i,"ro.build.version.release"),System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture,out int version)||version is <1 or >99)
-                throw new InvalidDataException(sources[i].Role+": unsupported Android release.");
-            return version;
+            _=Required(i,"ro.build.version.release");
+            return AndroidSourceIdentity.AndroidMajor(sources[i].Properties)
+                ??throw new InvalidDataException(sources[i].Role+": unsupported Android release.");
         }
         string device=Required(0,"ro.product.device");
         if(device.Length>128||!device.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-'))
@@ -60,7 +59,7 @@ public static class PortPlanner
             throw new InvalidDataException("Invalid detected ABI.");
         string soc=sources[0].Properties?.Get("ro.soc.model")??sources[0].Properties?.Get("ro.board.platform")??"unknown";
         if(soc.Length>128||!soc.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-'))soc="unknown";
-        return new(device,soc,abi,Android(0),Android(1),0,true,Android(2),sources[2].Properties?.Get("ro.build.version.incremental"));
+        return new(device,soc,abi,Android(0),Android(1),0,true,Android(2),AndroidSourceIdentity.Value(sources[2].Properties,"ro.build.version.incremental"));
     }
 
     private static async Task<PortSource[]> ReadSources(string baseDir,string donorDir,string stockDir,CancellationToken token)
@@ -77,7 +76,7 @@ public static class PortPlanner
         void Issue(string code,string message)=>issues.Add(new("blocker",code,message));
         void Check(PortSource source,string key,string expected)
         {
-            string? value=source.Properties?.Get(key);
+            string? value=key=="ro.build.version.release"?AndroidSourceIdentity.AndroidMajor(source.Properties)?.ToString(System.Globalization.CultureInfo.InvariantCulture):AndroidSourceIdentity.Value(source.Properties,key);
             if(value==null)Issue("missing-property",source.Role+": missing or conflicting "+key);
             else if(!value.Equals(expected,StringComparison.OrdinalIgnoreCase))
                 Issue("property-mismatch",source.Role+": "+key+" = "+value+", expected "+expected);
@@ -91,7 +90,7 @@ public static class PortPlanner
         }
         Check(sources[0],"ro.product.device",profile.Codename);
         // Xiaomi regional codenames are aliases only when the exact stock release confirms the region.
-        if(sources[2].Properties is {} stockProps&&stockProps.Get("ro.product.device") is {} stockDevice&&
+        if(sources[2].Properties is {} stockProps&&AndroidSourceIdentity.Value(stockProps,"ro.product.device") is {} stockDevice&&
             !stockDevice.Equals(profile.Codename,StringComparison.OrdinalIgnoreCase))
         {
             try
@@ -113,6 +112,9 @@ public static class PortPlanner
             Issue("stock-version","Stock HyperOS major version not established by ro.mi.os.version.name.");
         if(profile.StockAndroid is int stockAndroid)Check(sources[2],"ro.build.version.release",stockAndroid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if(profile.StockIncremental!=null)Check(sources[2],"ro.build.version.incremental",profile.StockIncremental);
+        string? baseSoc=sources[0].Properties?.Get("ro.soc.model"),stockSoc=sources[2].Properties?.Get("ro.soc.model");
+        if(!string.IsNullOrWhiteSpace(baseSoc)&&!string.IsNullOrWhiteSpace(stockSoc)&&!baseSoc.Equals(stockSoc,StringComparison.OrdinalIgnoreCase))
+            Issue("property-mismatch","base and stock declare different SoC models.");
         // Build properties are untrusted assertions. Independent verification remains mandatory.
         foreach(string code in new[]{"device-region","rollback","oem-provenance","kernel-module-abi","vintf","selinux","avb","partition-budgets","real-device-test"})
             Issue(code,"Independent "+code+" verification is still required.");
@@ -194,11 +196,13 @@ public static class PortPlanner
             if(read!=length||input.ReadByte()!=-1||input.Length!=length)throw new InvalidDataException("Image changed during analysis.");
             var digest=hash.GetHashAndReset();
             images.Add(new(name,length,Convert.ToHexStringLower(digest),kind));
-            if(props==null&&name.Equals("system",StringComparison.OrdinalIgnoreCase)&&kind is ImageKind.Ext4 or ImageKind.Erofs)
+            if(props==null&&name.Equals("system",StringComparison.OrdinalIgnoreCase)&&kind is ImageKind.Ext4 or ImageKind.Erofs or ImageKind.Sparse)
             {
                 try
                 {
-                    var fs=new VirtualImageReader(input);
+                    input.Position=0;
+                    using var sparse=kind==ImageKind.Sparse?SparseImageStream.Open(input,128L*1024*1024*1024,token,leaveOpen:true):null;
+                    var fs=new VirtualImageReader(sparse??(Stream)input);
                     var evidence=fs.ReadBuildProperties(token);
                     props=evidence.Properties;propertyOrigin=name+".img:"+evidence.Path;
                 }

@@ -73,7 +73,7 @@ public sealed partial class ProjectWindow : UserControl
             if(tag.EndsWith("-archive",StringComparison.Ordinal))
             {
                 var picker=new FileOpenPicker();
-                foreach(string ext in new[]{".zip",".tar",".tgz",".gz",".bin"})picker.FileTypeFilter.Add(ext);
+                foreach(string ext in new[]{".zip",".tar",".tgz",".gz",".bin",".img"})picker.FileTypeFilter.Add(ext);
                 InitPicker(picker);
                 var file=await picker.PickSingleFileAsync();
                 if(file==null||closed)return;
@@ -228,7 +228,11 @@ public sealed partial class ProjectWindow : UserControl
                     new CandidateRow(c.Partition,$"{c.Partition}  ·  {(c.Role=="base"?"База":"Донор")}  ·  {c.Image!.Bytes/(1024d*1024):F1} МиБ  ·  {c.Image.Kind}",c.Image.Bytes)).ToArray();
                 Candidates.ItemsSource=rows;
                 if(ProjectPlanner.CanPrepare(result))Candidates.SelectAll();
-                AnalysisSummary.Text=$"Устройство: {result.Analysis.Profile.Codename} · {result.Analysis.Profile.Abi}\nAndroid: {result.Analysis.Profile.BaseAndroid} → {result.Analysis.Profile.DonorAndroid}. Разделов: {rows.Length}. "+
+                var detected=result.Analysis.Sources.Single(x=>x.Role=="stock").Properties;
+                string model=AndroidSourceIdentity.Value(detected,"ro.product.model")??"";
+                string manufacturer=AndroidSourceIdentity.Value(detected,"ro.product.manufacturer")??"";
+                string identity=string.Join(" ",new[]{manufacturer,model}.Where(x=>x.Length!=0));
+                AnalysisSummary.Text=(identity.Length>0?identity+"\n":"")+$"Устройство: {result.Analysis.Profile.Codename} · {result.Analysis.Profile.Abi}\nAndroid: {result.Analysis.Profile.BaseAndroid} → {result.Analysis.Profile.DonorAndroid}. Разделов: {rows.Length}. "+
                     (ProjectPlanner.CanPrepare(result)?"Допустимые разделы выбраны автоматически. При необходимости измените выбор.":"Необходимо устранить ошибки идентификации источников.")+firmwareSummary;
                 Issues.Text=string.Join("\n",result.Analysis.Issues.Select(i=>$"{i.Code}: {i.Message}").Concat(
                     result.Analysis.Candidates.Where(c=>!ProjectPlanner.Eligible(c)).Select(c=>$"{c.Partition} [{c.Role}/{c.Status}]: {c.Reason}")));

@@ -9,7 +9,7 @@ public static class XiaomiFirmwareMetadata
     {
         if(props.Conflicts.Count!=0||props.UnresolvedDirectives.Count!=0)
             throw new InvalidDataException("Resolve conflicting or imported stock properties first.");
-        string Required(string key)=>props.Get(key) is {Length:>0} v?v:throw new InvalidDataException("Missing stock property: "+key);
+        string Required(string key)=>AndroidSourceIdentity.Value(props,key) is {Length:>0} v?v:throw new InvalidDataException("Missing stock property: "+key);
         string version=Required("ro.build.version.incremental"),device=Required("ro.product.device");
         var m=Regex.Match(version,@"\A(?:OS|V)[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\.([P-Z])[A-Z]{2}([A-Z]{2})XM\z",RegexOptions.CultureInvariant);
         if(!m.Success)throw new InvalidDataException("Stock Xiaomi release version required.");

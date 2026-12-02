@@ -47,11 +47,24 @@ internal static class PortChecks
             Assert(File.ReadAllBytes(Path.Combine(prepared,"system.img")).SequenceEqual(raw));
             try{await ProjectSourceImporter.ImportAsync(payload,Path.Combine(root.FullName,"too-small"),"donor",16);throw new Exception("Budget ignored.");}catch(InvalidDataException){}
             Assert(!Directory.Exists(Path.Combine(root.FullName,"too-small")));
+            string superFile=Path.Combine(root.FullName,"super.img");
+            byte[] superBytes=SuperMetadataChecks.CreateImage();
+            Array.Fill(superBytes,(byte)0x62,40*512,4096);
+            File.WriteAllBytes(superFile,superBytes);
+            string superPrepared=Path.Combine(root.FullName,"super-prepared");
+            await ProjectSourceImporter.ImportAsync(superFile,superPrepared,"donor",1024*1024);
+            Assert(File.ReadAllBytes(Path.Combine(superPrepared,"system.img")).SequenceEqual(Enumerable.Repeat((byte)0x62,4096)));
             // A non-Xiaomi device and arbitrary donor do not need a predefined profile or adapter.
             Prop(b,"generic_phone");Prop(d,"other_donor");Prop(s,"generic_phone");
             var auto=await PortPlanner.AnalyzeAutoAsync(b,d,s);
             Assert(auto.Profile.Codename=="generic_phone"&&auto.Profile.StockMajor==0&&auto.Profile.StockAndroid==17);
             Assert(!auto.Issues.Any(x=>x.Code is "stock-version" or "property-mismatch")&&!auto.FlashEnabled);
+            File.WriteAllText(Path.Combine(b,"build.prop"),"ro.product.system.device=generic_phone\nro.system.product.cpu.abi=arm64-v8a\nro.system.build.version.release=12L\n");
+            auto=await PortPlanner.AnalyzeAutoAsync(b,d,s);
+            Assert(auto.Profile.Codename=="generic_phone"&&auto.Profile.BaseAndroid==12&&!auto.Issues.Any(x=>x.Code=="property-mismatch"));
+            var ambiguous=BuildPropertyReader.Read(new StringReader("ro.product.system.device=one\nro.product.vendor.device=two\n"));
+            Assert(AndroidSourceIdentity.Value(ambiguous,"ro.product.device")==null);
+            Prop(b,"generic_phone");
             Prop(s,"wrong");
             auto=await PortPlanner.AnalyzeAutoAsync(b,d,s);
             Assert(auto.Issues.Any(x=>x.Code=="property-mismatch"));
@@ -65,6 +78,6 @@ internal static class PortChecks
             try{await PortPlanner.AnalyzeAsync(profile,b,d,s);throw new Exception("Oversized build.prop accepted.");}catch(InvalidDataException){}
         }
         finally{root.Delete(true);}
-        Console.WriteLine("25 port analysis checks passed");
+        Console.WriteLine("28 port analysis checks passed");
     }
 }
