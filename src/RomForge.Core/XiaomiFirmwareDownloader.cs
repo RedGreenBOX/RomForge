@@ -72,7 +72,28 @@ public static class XiaomiFirmwareDownloader
         string temp=path+".part",lockPath=path+".lock";
         if(File.Exists(lockPath))ImageWorkspace.Ordinary(lockPath);
         using var cacheLock=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
-        if(File.Exists(path))return await VerifyAsync(path,delivery.Md5,pin,candidate.Version,true,token).ConfigureAwait(false);
+        if(File.Exists(path))
+        {
+            // Validate the cached file itself before comparing an independently supplied pin.
+            // A wrong user pin must not destroy a valid cached package.
+            ImageWorkspace.Ordinary(path);
+            XiaomiFirmwareDownload? cached=null;
+            try
+            {
+                cached=await VerifyAsync(path,delivery.Md5,null,candidate.Version,true,token).ConfigureAwait(false);
+            }
+            catch(InvalidDataException)
+            {
+                token.ThrowIfCancellationRequested();
+                File.Delete(path);
+            }
+            if(cached!=null)
+            {
+                if(pin!=null&&!cached.Sha256.Equals(pin,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Firmware trusted SHA-256 mismatch.");
+                return cached with{TrustedSha256Matched=pin!=null};
+            }
+        }
         if(File.Exists(temp))ImageWorkspace.Ordinary(temp);
         try
         {

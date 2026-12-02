@@ -95,7 +95,20 @@ internal static class XiaomiFirmwareNetworkChecks
                     await File.WriteAllBytesAsync(corrupt,new byte[zip.Length]);
                     try{await XiaomiFirmwareDownloader.ImportLocalWithClientAsync(client,requirement,corrupt,sha,default);throw new Exception("Invalid local ZIP accepted.");}
                     catch(InvalidDataException){}
-                    var bundle=new XiaomiFirmwareBundle(requirement,cached);
+                    try
+                    {
+                        await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",16,Version,cache,new string('0',64),default);
+                        throw new Exception("Wrong trusted pin accepted.");
+                    }
+                    catch(InvalidDataException){}
+                    if(!File.Exists(path)||server.Transfers!=expected||!File.ReadAllBytes(path).SequenceEqual(zip))
+                        throw new Exception("Wrong trusted pin modified valid cache.");
+                    await File.WriteAllBytesAsync(path,new byte[zip.Length]);
+                    var restored=await Download();
+                    if(restored.CacheHit||!restored.TrustedSha256Matched||server.Transfers!=expected+1||
+                        !File.ReadAllBytes(path).SequenceEqual(zip))
+                        throw new Exception("Corrupt firmware cache was not repaired.");
+                    var bundle=new XiaomiFirmwareBundle(requirement,restored);
                     var staged=await XiaomiFirmwareArchive.StageAsync(bundle,Path.Combine(cache,"staged"),4096);
                     if(staged.Files.Count!=1||staged.Bytes!=4096||staged.FlashApproved)throw new Exception("Downloaded firmware staging failed.");
                 }
