@@ -78,6 +78,14 @@ static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;}
     ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
     ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run)),("operation-adapters",OperationAdapterChecks.Run),("sparse-virtual",SparseVirtualChecks.Run),("report-output",ReportOutputChecks.Run),("binary-transfer",BinaryTransferChecks.Run),("malformed-input",Sync(MalformedInputChecks.Run)),("filesystem-mutations",Sync(FileSystemMutationChecks.Run)),("container-mutations",Sync(ContainerMutationChecks.Run)),("tool-limits",ToolLimitChecks.Run)
 ];
+if(args.Length==2&&args[0]=="--reference-fixtures")
+{
+    await ReferenceImageChecks.Generate(args[1]);return 0;
+}
+if(args.Length==3&&args[0]=="--reference-read")
+{
+    await ReferenceImageChecks.Read(args[1],args[2]);return 0;
+}
 if(args.Length==2&&args[0]=="--benchmark")
 {
     await PerformanceChecks.Run(args[1]);

@@ -1,0 +1,40 @@
+name: Independent image compatibility
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: reference-tools-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [ext4, erofs, sparse, super, avb]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - name: Install Linux reference utilities
+        if: matrix.tool == 'ext4' || matrix.tool == 'erofs'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends e2fsprogs erofs-utils
+          dpkg-query -W e2fsprogs erofs-utils
+      - name: Build reference test harness
+        run: dotnet build tests/RomForge.Smoke/RomForge.Smoke.csproj -c Release
+      - name: Compare with independent reference tools
+        shell: bash
+        env:
+          REFERENCE_KIND: ${{ matrix.tool }}
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/romforge-reference-XXXXXX")
+          bash tests/reference-tools.sh "$REFERENCE_KIND" "$root"
