@@ -25,7 +25,7 @@ public sealed partial class MainWindow : Window
         (6,2,"Экспорт рабочей области"),(7,2,"Патч рабочей области"),(8,5,"Пересборка раздела"),
         (9,5,"Сборка по рецепту портирования"),(10,5,"Нативная сборка EROFS"),(11,2,"План структуры EXT4"),
         (12,5,"Нативная сборка EXT4"),(13,3,"Анализ DTBO"),(14,4,"Свойства Android из образа"),
-        (15,4,"Проверка совместимости прошивок"),(16,5,"Подготовка порта POCO F7"),
+        (15,4,"Проверка совместимости прошивок"),(16,5,"Пример: подготовка порта onyx"),
         (17,5,"Сборка комплекта прошивки"),(18,1,"Извлечение раздела из Payload"),
         (19,2,"Сравнение рабочих областей"),(20,3,"Анализ Ramdisk"),(21,5,"Пересборка разметки Super"),
         (22,4,"Анализ Fstab"),(23,4,"Анализ build.prop"),(24,4,"Конфигурация ядра"),
@@ -85,9 +85,10 @@ public sealed partial class MainWindow : Window
             }
         }
         if(!visited.SetEquals(expectedIds))throw new InvalidOperationException("Missing operation forms: "+string.Join(",",expectedIds.Except(visited)));
+        Navigation.SelectedIndex=1;
         Category.SelectedIndex=0;
         Operation.SelectedIndex=0;
-        foreach(int index in new[]{1,2,3,4,0})
+        foreach(int index in new[]{0,2,3,4,1,0})
         {
             Navigation.SelectedIndex=index;
             string expected=(string)((ListViewItem)Navigation.Items[index]).Tag;
@@ -275,7 +276,7 @@ public sealed partial class MainWindow : Window
             0=>"Распознаёт формат файла без изменения исходника.",
             1=>"Извлекает образы из поддерживаемого архива или Payload.",
             15=>"Проверяет совместимость HAL, VINTF, SELinux и других компонентов по рецепту.",
-            16=>"Подготавливает рабочие области и рецепт адаптации для onyx.",
+            16=>"Специализированный пример для onyx. Для других устройств используйте универсальный мастер.",
             17=>"Экспериментальная сборка по проверенному рецепту и собственному ключу. Не разрешена к прошивке.",
             18=>"Извлекает один указанный раздел из payload.bin.",
             19=>"Сравнивает метаданные двух экспортированных рабочих областей.",

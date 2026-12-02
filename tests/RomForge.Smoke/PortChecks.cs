@@ -39,6 +39,15 @@ internal static class PortChecks
             Assert(plan.Candidates.Single(x=>x.Partition=="persist").Status=="blocked"&&plan.Candidates.Single(x=>x.Partition=="modem").Role=="stock");
             Assert(plan.Candidates.Single(x=>x.Partition=="my_product").Role=="donor"&&plan.Sources[0].Images.All(x=>x.Sha256.Length==64));
             Assert(plan.Issues.Any(x=>x.Code=="rollback")&&!plan.Issues.Any(x=>x.Code=="stock-version"));
+            // A non-Xiaomi device and arbitrary donor do not need a predefined profile or adapter.
+            Prop(b,"generic_phone");Prop(d,"other_donor");Prop(s,"generic_phone");
+            var auto=await PortPlanner.AnalyzeAutoAsync(b,d,s);
+            Assert(auto.Profile.Codename=="generic_phone"&&auto.Profile.StockMajor==0&&auto.Profile.StockAndroid==17);
+            Assert(!auto.Issues.Any(x=>x.Code is "stock-version" or "property-mismatch")&&!auto.FlashEnabled);
+            Prop(s,"wrong");
+            auto=await PortPlanner.AnalyzeAutoAsync(b,d,s);
+            Assert(auto.Issues.Any(x=>x.Code=="property-mismatch"));
+            Prop(b,"onyx");Prop(d,"donor");
             Prop(s,"wrong","ro.mi.os.version.name=OS3.0\n");File.Delete(Path.Combine(s,"modem.img"));
             plan=await PortPlanner.AnalyzeAsync(profile,b,d,s);
             Assert(plan.Issues.Any(x=>x.Code=="property-mismatch")&&plan.Issues.Any(x=>x.Code=="stock-version"));
@@ -48,6 +57,6 @@ internal static class PortChecks
             try{await PortPlanner.AnalyzeAsync(profile,b,d,s);throw new Exception("Oversized build.prop accepted.");}catch(InvalidDataException){}
         }
         finally{root.Delete(true);}
-        Console.WriteLine("19 port analysis checks passed");
+        Console.WriteLine("22 port analysis checks passed");
     }
 }

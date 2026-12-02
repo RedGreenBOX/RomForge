@@ -60,3 +60,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Inventory optional OTA identity and declared Xiaomi anti-version, reject contradictory metadata, report missing device counter and OEM signature evidence; add offline tests and one path-scoped live CI trigger (execution pending).
 - [ ] Independently verify the real download and hardware anti-rollback/OEM provenance. Keep flashing disabled.
+
+- [x] Remove device-specific desktop defaults; add source-derived universal review profile, simplified project wizard and automatic eligible partition selection (CI and UI review pending).
+- [ ] Direct archive-to-project preparation, broader partition-layout and vendor adapter coverage, real-device validation.

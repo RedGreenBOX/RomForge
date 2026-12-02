@@ -1,6 +1,6 @@
 using System.Text.Json;
 namespace RomForge.Core;
-public sealed record PortProfile(string Codename,string Soc,string Abi,int BaseAndroid,int DonorAndroid,int StockMajor,bool StockRequired)
+public sealed record PortProfile(string Codename,string Soc,string Abi,int BaseAndroid,int DonorAndroid,int StockMajor,bool StockRequired,int? StockAndroid=null,string? StockIncremental=null)
 {
     public static PortProfile Read(Stream source)
     {

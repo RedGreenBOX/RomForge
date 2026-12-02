@@ -18,11 +18,53 @@ public static class PortPlanner
     private static readonly string[] Firmware=["modem","bluetooth","dsp","adsp","cdsp"];
     private static readonly string[] Protected=["abl","xbl","xbl_config","xbl_ramdump","uefi","sbl1","lk","preloader","tz","hyp","devcfg","aop","aop_config","qupfw","keymaster","cmnlib","cmnlib64","uefisecapp","persist","persistbak","modemst1","modemst2","fsg","fsc","frp","userdata","metadata","keystore","sec","misc","vbmeta","vbmeta_system","vbmeta_vendor","super"];
     public static async Task<PortAnalysis> AnalyzeAsync(PortProfile profile,string baseDir,string donorDir,string stockDir,CancellationToken token=default,PortAdapterPolicy? adapter=null)
+        => Analyze(profile,await ReadSources(baseDir,donorDir,stockDir,token),token,adapter);
+
+    public static async Task<PortAnalysis> AnalyzeAutoAsync(string baseDir,string donorDir,string stockDir,
+        CancellationToken token=default,PortAdapterPolicy? adapter=null)
     {
-        if(!profile.StockRequired)throw new InvalidDataException("Stock input required.");
+        var sources=await ReadSources(baseDir,donorDir,stockDir,token);
+        var profile=InferProfile(sources);
+        return Analyze(profile,sources,token,adapter);
+    }
+
+    private static PortProfile InferProfile(PortSource[] sources)
+    {
+        string Required(int i,string key)
+        {
+            var p=sources[i].Properties;
+            if(p==null||p.Conflicts.Count!=0||p.UnresolvedDirectives.Count!=0||p.Get(key) is not {Length:>0} value)
+                throw new InvalidDataException(sources[i].Role+": cannot determine "+key+". Supply a valid build.prop or supported system.img.");
+            return value;
+        }
+        int Android(int i)
+        {
+            if(!int.TryParse(Required(i,"ro.build.version.release"),System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,out int version)||version is <1 or >99)
+                throw new InvalidDataException(sources[i].Role+": unsupported Android release.");
+            return version;
+        }
+        string device=Required(0,"ro.product.device");
+        if(device.Length>128||!device.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-'))
+            throw new InvalidDataException("Invalid detected target codename.");
+        string abi=Required(0,"ro.product.cpu.abi");
+        if(abi.Length>128||!abi.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-'))
+            throw new InvalidDataException("Invalid detected ABI.");
+        string soc=sources[0].Properties?.Get("ro.soc.model")??sources[0].Properties?.Get("ro.board.platform")??"unknown";
+        if(soc.Length>128||!soc.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-'))soc="unknown";
+        return new(device,soc,abi,Android(0),Android(1),0,true,Android(2),sources[2].Properties?.Get("ro.build.version.incremental"));
+    }
+
+    private static async Task<PortSource[]> ReadSources(string baseDir,string donorDir,string stockDir,CancellationToken token)
+    {
         string[] dirs=[Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(donorDir)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(stockDir))];
         if(dirs.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=3)throw new ArgumentException("Distinct source directories required.");
-        PortSource[] sources=[await ReadSource("base",dirs[0],token),await ReadSource("donor",dirs[1],token),await ReadSource("stock",dirs[2],token)];
+        return [await ReadSource("base",dirs[0],token),await ReadSource("donor",dirs[1],token),await ReadSource("stock",dirs[2],token)];
+    }
+
+    private static PortAnalysis Analyze(PortProfile profile,PortSource[] sources,CancellationToken token,PortAdapterPolicy? adapter)
+    {
+        if(!profile.StockRequired)throw new InvalidDataException("Stock input required.");
         var issues=new List<PortIssue>();
         void Issue(string code,string message)=>issues.Add(new("blocker",code,message));
         void Check(PortSource source,string key,string expected)
@@ -59,8 +101,10 @@ public static class PortPlanner
         foreach(var s in sources)Check(s,"ro.product.cpu.abi",profile.Abi);
         string? stockVersion=sources[2].Properties?.Get("ro.mi.os.version.name");
         var match=Regex.Match(stockVersion??"",@"\AOS(?<major>[0-9]+)(?:\.|\z)",RegexOptions.CultureInvariant);
-        if(!match.Success||!int.TryParse(match.Groups["major"].Value,out int major)||major!=profile.StockMajor)
+        if(profile.StockMajor>0&&(!match.Success||!int.TryParse(match.Groups["major"].Value,out int major)||major!=profile.StockMajor))
             Issue("stock-version","Stock HyperOS major version not established by ro.mi.os.version.name.");
+        if(profile.StockAndroid is int stockAndroid)Check(sources[2],"ro.build.version.release",stockAndroid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if(profile.StockIncremental!=null)Check(sources[2],"ro.build.version.incremental",profile.StockIncremental);
         // Build properties are untrusted assertions. Independent verification remains mandatory.
         foreach(string code in new[]{"device-region","rollback","oem-provenance","kernel-module-abi","vintf","selinux","avb","partition-budgets","real-device-test"})
             Issue(code,"Independent "+code+" verification is still required.");

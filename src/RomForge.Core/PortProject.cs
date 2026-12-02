@@ -20,7 +20,7 @@ public sealed record PortProject(int SchemaVersion,string Name,string ProfileFil
         if(!p.AutoFirmware&&(firmwarePin!=null||archive!=null))throw new InvalidDataException("Firmware options require firmware preparation.");
         if(archive!=null&&!Path.GetExtension(archive).Equals(".zip",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Firmware archive must be a ZIP file.");
-        var result=p with{FirmwareArchive=archive,FirmwareSha256=firmwarePin,ProfileFile=Full(p.ProfileFile),AdapterFile=Full(p.AdapterFile),
+        var result=p with{FirmwareArchive=archive,FirmwareSha256=firmwarePin,ProfileFile=string.IsNullOrWhiteSpace(p.ProfileFile)?"":Full(p.ProfileFile),AdapterFile=string.IsNullOrWhiteSpace(p.AdapterFile)?"":Full(p.AdapterFile),
             BaseDirectory=Full(p.BaseDirectory),DonorDirectory=Full(p.DonorDirectory),
             StockDirectory=Full(p.StockDirectory),OutputDirectory=Full(p.OutputDirectory)};
         var inputs=new[]{result.BaseDirectory,result.DonorDirectory,result.StockDirectory};
@@ -48,9 +48,10 @@ public static class ProjectPlanner
     {
         project=PortProject.Validate(project);
         var (profile,adapter,ph,ah)=ReadInputs(project,token);
-        var analysis=await PortPlanner.AnalyzeAsync(profile,project.BaseDirectory,project.DonorDirectory,
-            project.StockDirectory,token,adapter);
-        if(PipelinePaths.Hash(project.ProfileFile,token)!=ph||PipelinePaths.Hash(project.AdapterFile,token)!=ah)
+        var analysis=profile==null
+            ?await PortPlanner.AnalyzeAutoAsync(project.BaseDirectory,project.DonorDirectory,project.StockDirectory,token,adapter)
+            :await PortPlanner.AnalyzeAsync(profile,project.BaseDirectory,project.DonorDirectory,project.StockDirectory,token,adapter);
+        if(OptionalHash(project.ProfileFile,token)!=ph||OptionalHash(project.AdapterFile,token)!=ah)
             throw new InvalidDataException("Profile or adapter changed during analysis.");
         return new(project,ph,ah,analysis);
     }
@@ -107,16 +108,18 @@ public static class ProjectPlanner
             firmware=new(requirement,downloaded);
         }
         // Executor performs fresh analysis and checks all selected image and firmware digests.
-        return await PortRecipeExecutor.ExecuteAsync(profile,adapter,p.BaseDirectory,p.DonorDirectory,
+        return await PortRecipeExecutor.ExecuteAsync(profile??snapshot.Analysis.Profile,adapter,p.BaseDirectory,p.DonorDirectory,
             p.StockDirectory,recipe,p.OutputDirectory,token,firmware);
     }
-    private static (PortProfile Profile,PortAdapterPolicy Adapter,string ProfileHash,string AdapterHash)
+    private static string OptionalHash(string path,CancellationToken token)=>path.Length==0?"":PipelinePaths.Hash(path,token);
+    private static (PortProfile? Profile,PortAdapterPolicy? Adapter,string ProfileHash,string AdapterHash)
         ReadInputs(PortProject p,CancellationToken token)
     {
-        string ph=PipelinePaths.Hash(p.ProfileFile,token),ah=PipelinePaths.Hash(p.AdapterFile,token);
-        using var f=File.OpenRead(p.ProfileFile);
-        var profile=PortProfile.Read(f);var adapter=PortAdapterPolicy.ReadFile(p.AdapterFile);
-        if(PipelinePaths.Hash(p.ProfileFile,token)!=ph||PipelinePaths.Hash(p.AdapterFile,token)!=ah)
+        string ph=OptionalHash(p.ProfileFile,token),ah=OptionalHash(p.AdapterFile,token);
+        PortProfile? profile=null;
+        if(p.ProfileFile.Length!=0){using var f=File.OpenRead(p.ProfileFile);profile=PortProfile.Read(f);}
+        var adapter=p.AdapterFile.Length==0?null:PortAdapterPolicy.ReadFile(p.AdapterFile);
+        if(OptionalHash(p.ProfileFile,token)!=ph||OptionalHash(p.AdapterFile,token)!=ah)
             throw new InvalidDataException("Profile or adapter changed while reading.");
         return(profile,adapter,ph,ah);
     }

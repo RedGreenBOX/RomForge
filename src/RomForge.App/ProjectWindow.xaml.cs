@@ -26,9 +26,6 @@ public sealed partial class ProjectWindow : UserControl
         InitializeComponent();
         
         
-        string profiles=Path.Combine(AppContext.BaseDirectory,"profiles");
-        if(File.Exists(Path.Combine(profiles,"onyx.json")))ProfilePath.Text=Path.Combine(profiles,"onyx.json");
-        if(File.Exists(Path.Combine(profiles,"onyx-oplus-adapter.json")))AdapterPath.Text=Path.Combine(profiles,"onyx-oplus-adapter.json");
         ShowStep(1);
     }
 
@@ -36,7 +33,7 @@ public sealed partial class ProjectWindow : UserControl
     {
         if(!long.TryParse(MaxGiB.Text,NumberStyles.None,CultureInfo.InvariantCulture,out long gib)||gib is <1 or >1024)
             throw new ArgumentException("Лимит: целое число от 1 до 1024 ГиБ.");
-        return PortProject.Validate(new(1,ProjectName.Text.Trim(),ProfilePath.Text.Trim(),AdapterPath.Text.Trim(),
+        return PortProject.Validate(new(1,string.IsNullOrWhiteSpace(ProjectName.Text)?"Новый проект":ProjectName.Text.Trim(),ProfilePath.Text.Trim(),AdapterPath.Text.Trim(),
             BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024),AutoFirmware.IsChecked==true,FirmwarePin.Text.Trim(),FirmwareArchive.Text.Trim()));
     }
     private string[] Selected()=>Candidates.SelectedItems.OfType<CandidateRow>().Select(x=>x.Partition).ToArray();
@@ -83,7 +80,11 @@ public sealed partial class ProjectWindow : UserControl
             {
                 var picker=new FolderPicker();picker.FileTypeFilter.Add("*");InitPicker(picker);
                 var folder=await picker.PickSingleFolderAsync();
-                if(folder!=null&&!closed)(tag switch{"base"=>BasePath,"donor"=>DonorPath,_=>StockPath}).Text=folder.Path;
+                if(folder!=null&&!closed)
+                {
+                    if(tag=="output")OutputPath.Text=Path.Combine(folder.Path,"RomForge-"+Guid.NewGuid().ToString("N")[..8]);
+                    else (tag switch{"base"=>BasePath,"donor"=>DonorPath,_=>StockPath}).Text=folder.Path;
+                }
             }
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
@@ -192,7 +193,7 @@ public sealed partial class ProjectWindow : UserControl
                         :ReportOutput.PreviewOnly(recipe,token);
                 });
                 if(closed)return;
-                Review.Text=preview;ShowStep(3);Status.Text="Проверьте рецепт";
+                Review.Text=preview;ReviewSummary.Text=$"Разделов: {selected.Length}. Результат: {current.Project.OutputDirectory}";ShowStep(3);Status.Text="Проверьте параметры";
             }
             else if(step==1)
             {
@@ -203,10 +204,11 @@ public sealed partial class ProjectWindow : UserControl
                 string firmwareSummary=p.AutoFirmware?" FW: "+XiaomiFirmwareArchive.RequireStock(result.Analysis).ExactVersion+".":"";
                 snapshot=result;
                 var rows=result.Analysis.Candidates.Where(ProjectPlanner.Eligible).Select(c=>
-                    new CandidateRow(c.Partition,$"{c.Partition}  ·  {c.Role}  ·  {c.Image!.Bytes/(1024d*1024):F1} МиБ  ·  {c.Image.Kind}",c.Image.Bytes)).ToArray();
+                    new CandidateRow(c.Partition,$"{c.Partition}  ·  {(c.Role=="base"?"База":"Донор")}  ·  {c.Image!.Bytes/(1024d*1024):F1} МиБ  ·  {c.Image.Kind}",c.Image.Bytes)).ToArray();
                 Candidates.ItemsSource=rows;
-                AnalysisSummary.Text=$"Устройство: {result.Analysis.Profile.Codename}. Доступно для выбора: {rows.Length}. "+
-                    (ProjectPlanner.CanPrepare(result)?"Выберите разделы вручную.":"Необходимо устранить ошибки идентификации источников.")+firmwareSummary;
+                if(ProjectPlanner.CanPrepare(result))Candidates.SelectAll();
+                AnalysisSummary.Text=$"Устройство: {result.Analysis.Profile.Codename} · {result.Analysis.Profile.Abi}\nAndroid: {result.Analysis.Profile.BaseAndroid} → {result.Analysis.Profile.DonorAndroid}. Разделов: {rows.Length}. "+
+                    (ProjectPlanner.CanPrepare(result)?"Допустимые разделы выбраны автоматически. При необходимости измените выбор.":"Необходимо устранить ошибки идентификации источников.")+firmwareSummary;
                 Issues.Text=string.Join("\n",result.Analysis.Issues.Select(i=>$"{i.Code}: {i.Message}").Concat(
                     result.Analysis.Candidates.Where(c=>!ProjectPlanner.Eligible(c)).Select(c=>$"{c.Partition} [{c.Role}/{c.Status}]: {c.Reason}")));
                 ShowStep(2);Status.Text="Анализ завершён";
@@ -216,7 +218,7 @@ public sealed partial class ProjectWindow : UserControl
                 var current=CurrentAnalysis();var selected=Selected();Status.Text=current.Project.AutoFirmware?"Поиск, загрузка FW и подготовка комплекта…":"Подготовка рабочего комплекта…";
                 var result=await cts.RunAsync(async token=>ReportOutput.PreviewOnly((await ProjectPlanner.ExecuteAsync(current,selected,token))!,token));
                 if(closed)return;
-                Review.Text=result;executed=true;
+                Review.Text=result;ReviewSummary.Text="Рабочий комплект подготовлен: "+current.Project.OutputDirectory;executed=true;
                 Status.Text="Рабочий комплект подготовлен. Не для прошивки.";
             }
         }

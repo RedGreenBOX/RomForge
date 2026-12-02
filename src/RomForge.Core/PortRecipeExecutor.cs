@@ -16,7 +16,7 @@ public sealed record PortExecutionResult(string Status,bool FlashEnabled,string 
 /// <summary>Builds an offline review workspace from explicit, hash-pinned OS partition selections.</summary>
 public static class PortRecipeExecutor
 {
-    public static async Task<PortExecutionResult> ExecuteAsync(PortProfile profile,PortAdapterPolicy adapter,
+    public static async Task<PortExecutionResult> ExecuteAsync(PortProfile profile,PortAdapterPolicy? adapter,
         string baseDir,string donorDir,string stockDir,PortExecutionRecipe recipe,string output,CancellationToken token=default,XiaomiFirmwareBundle? firmware=null)
     {
         if(recipe.SchemaVersion!=1||recipe.Codename!=profile.Codename||recipe.MaxBytes<=0||
