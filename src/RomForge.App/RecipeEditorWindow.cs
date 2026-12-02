@@ -21,12 +21,13 @@ internal sealed class RecipeEditorWindow : UserControl
     private RecipeDefinition definition;
     private Editor? editor;
     private bool busy,closed,initializing=true;
+    private readonly UiOperation operation=new();
     private int controls;
     private const int MaxControls=4096;
     private readonly Window owner;
     private readonly Action returnToOperations;
     internal bool IsBusy=>busy;
-    internal void Shutdown()=>closed=true;
+    internal void Shutdown(){closed=true;operation.Cancel();}
     public RecipeEditorWindow(Window owner,string id,string? path,Action<string> saved,Action returnToOperations)
     {
         this.owner=owner;this.returnToOperations=returnToOperations;
@@ -208,7 +209,11 @@ internal sealed class RecipeEditorWindow : UserControl
         {
             var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");
             WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
-            var file=await picker.PickSingleFileAsync();if(file!=null&&!closed)Render(RecipeEditorCatalog.Read(definition,file.Path));
+            var file=await picker.PickSingleFileAsync();if(file==null||closed)return;
+            string path=file.Path;var selectedDefinition=definition;
+            using var work=operation.Begin();
+            var value=await work.Run(token=>{token.ThrowIfCancellationRequested();return RecipeEditorCatalog.Read(selectedDefinition,path);});
+            if(!closed)Render(value);
         }
         catch(Exception e){if(!closed)status.Text=e.Message;}
         finally{if(!closed)SetBusy(false);}
@@ -228,8 +233,12 @@ internal sealed class RecipeEditorWindow : UserControl
             WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
             var folder=await picker.PickSingleFolderAsync();if(folder==null||closed)return;
             string path=Path.Combine(folder.Path,name);
-            RecipeEditorCatalog.SaveNew(definition,value,path);
-            completed(path);returnToOperations();
+            var selectedDefinition=definition;
+            using(var work=operation.Begin())
+            {
+                await work.Run(token=>{token.ThrowIfCancellationRequested();RecipeEditorCatalog.SaveNew(selectedDefinition,value,path);return true;});
+            }
+            if(!closed){completed(path);returnToOperations();}
         }
         catch(Exception e){if(!closed)status.Text=e.Message;}
         finally{if(!closed)SetBusy(false);}

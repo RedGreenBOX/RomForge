@@ -13,13 +13,13 @@ public sealed partial class ProjectWindow : UserControl
     private bool closed;
     private bool picking;
     private bool executed;
-    private CancellationTokenSource? running;
+    private readonly UiOperation operation=new();
     private ProjectAnalysis? snapshot;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true};
 
     private readonly Window owner;
-    internal bool IsBusy=>running!=null||picking;
-    internal void RequestCancellation()=>running?.Cancel();
+    internal bool IsBusy=>operation.IsRunning||picking;
+    internal void RequestCancellation()=>operation.Cancel();
     internal void Shutdown(){closed=true;RequestCancellation();}
     public ProjectWindow(Window owner)
     {
@@ -62,16 +62,16 @@ public sealed partial class ProjectWindow : UserControl
     }
     private void RefreshButtons()
     {
-        bool idle=running==null&&!picking;
+        bool idle=!operation.IsRunning&&!picking;
         BackButton.IsEnabled=idle&&step>1;
         NextButton.IsEnabled=idle&&(!executed)&&(step!=2||snapshot!=null&&ProjectPlanner.CanPrepare(snapshot));
         SaveRecipeButton.IsEnabled=idle&&step==3;
-        CancelButton.IsEnabled=running!=null&&!running.IsCancellationRequested;Busy.IsActive=running!=null;
+        CancelButton.IsEnabled=operation.CanCancel;Busy.IsActive=operation.IsRunning;
         ConfigPage.IsEnabled=idle;Candidates.IsEnabled=idle;RecipeFile.IsEnabled=idle;
     }
     private async void Browse(object sender,RoutedEventArgs e)
     {
-        if(running!=null||picking||sender is not Button b||b.Tag is not string tag)return;
+        if(operation.IsRunning||picking||sender is not Button b||b.Tag is not string tag)return;
         picking=true;RefreshButtons();
         try
         {
@@ -94,14 +94,16 @@ public sealed partial class ProjectWindow : UserControl
     private void InitPicker(object picker)=>WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner));
     private async void OpenProject(object sender,RoutedEventArgs e)
     {
-        if(running!=null||picking)return;
+        if(operation.IsRunning||picking)return;
         picking=true;RefreshButtons();
         try
         {
             var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");InitPicker(picker);
             var file=await picker.PickSingleFileAsync();if(file==null||closed)return;
             string path=file.Path;
-            var p=await Task.Run(()=>PortProject.ReadFile(path));
+            using var load=operation.Begin();
+            var p=await load.Run(token=>{token.ThrowIfCancellationRequested();return PortProject.ReadFile(path);});
+            load.Dispose();
             if(closed)return;
             if(p.MaxBytes%(1024L*1024*1024)!=0||p.MaxBytes/(1024L*1024*1024)>1024)
                 throw new InvalidDataException("GUI принимает лимиты в целых ГиБ до 1024.");
@@ -116,7 +118,7 @@ public sealed partial class ProjectWindow : UserControl
     }
     private async void SaveProject(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         try
         {
             if(!Path.IsPathFullyQualified(ProjectFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь файла проекта.");
@@ -127,20 +129,20 @@ public sealed partial class ProjectWindow : UserControl
     }
     private void Back(object sender,RoutedEventArgs e)
     {
-        if(running!=null||picking)return;
+        if(operation.IsRunning||picking)return;
         executed=false;
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
-    private void Cancel(object sender,RoutedEventArgs e){if(closed||running==null)return;running.Cancel();RefreshButtons();Status.Text="Запрошена отмена";}
+    private void Cancel(object sender,RoutedEventArgs e){if(closed||!operation.IsRunning)return;operation.Cancel();RefreshButtons();Status.Text="Запрошена отмена";}
     private void SelectAllCandidates(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         Candidates.SelectAll();
     }
     private void ClearCandidates(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         Candidates.SelectedItems.Clear();
     }
     private void SelectionChanged(object sender,SelectionChangedEventArgs e)
@@ -151,7 +153,7 @@ public sealed partial class ProjectWindow : UserControl
     }
     private async void SaveRecipe(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         try
         {
             if(!Path.IsPathFullyQualified(RecipeFile.Text.Trim()))throw new ArgumentException("Укажите абсолютный путь рецепта.");
@@ -162,35 +164,35 @@ public sealed partial class ProjectWindow : UserControl
     }
     private async Task RunFileAction(Func<CancellationToken,string> action)
     {
-        if(closed||running!=null||picking)return;
-        using var cts=new CancellationTokenSource();running=cts;RefreshButtons();
+        if(closed||operation.IsRunning||picking)return;
+        using var cts=operation.Begin();RefreshButtons();
         Status.Text="Выполняется…";
         try
         {
-            string message=await Task.Run(()=>action(cts.Token),cts.Token);
+            string message=await cts.Run(action);
             if(!closed)Status.Text=message;
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
-        finally{running=null;if(!closed)RefreshButtons();}
+        finally{cts.Dispose();if(!closed)RefreshButtons();}
     }
     private async void Next(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking||executed)return;
-        using var cts=new CancellationTokenSource();running=cts;RefreshButtons();
+        if(closed||operation.IsRunning||picking||executed)return;
+        using var cts=operation.Begin();RefreshButtons();
         try
         {
             if(step==2)
             {
                 var current=CurrentAnalysis();var selected=Selected();
                 Status.Text="Формирование рецепта…";
-                string preview=await Task.Run(()=>
+                string preview=await cts.Run(token=>
                 {
                     var recipe=ProjectPlanner.CreateRecipe(current,selected);
                     return current.Project.AutoFirmware
-                        ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),flashApproved=false},cts.Token)
-                        :ReportOutput.PreviewOnly(recipe,cts.Token);
-                },cts.Token);
+                        ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),flashApproved=false},token)
+                        :ReportOutput.PreviewOnly(recipe,token);
+                });
                 if(closed)return;
                 Review.Text=preview;ShowStep(3);Status.Text="Проверьте рецепт";
             }
@@ -198,7 +200,7 @@ public sealed partial class ProjectWindow : UserControl
             {
                 var p=Capture();snapshot=null;
                 Status.Text="Анализ источников…";
-                var result=await Task.Run(()=>ProjectPlanner.AnalyzeAsync(p,cts.Token),cts.Token);
+                var result=await cts.RunAsync(token=>ProjectPlanner.AnalyzeAsync(p,token));
                 if(closed)return;
                 string firmwareSummary=p.AutoFirmware?" FW: "+XiaomiFirmwareArchive.RequireStock(result.Analysis).ExactVersion+".":"";
                 snapshot=result;
@@ -214,7 +216,7 @@ public sealed partial class ProjectWindow : UserControl
             else
             {
                 var current=CurrentAnalysis();var selected=Selected();Status.Text=current.Project.AutoFirmware?"Поиск, загрузка FW и подготовка комплекта…":"Подготовка рабочего комплекта…";
-                var result=await Task.Run(async()=>ReportOutput.PreviewOnly((await ProjectPlanner.ExecuteAsync(current,selected,cts.Token))!,cts.Token),cts.Token);
+                var result=await cts.RunAsync(async token=>ReportOutput.PreviewOnly((await ProjectPlanner.ExecuteAsync(current,selected,token))!,token));
                 if(closed)return;
                 Review.Text=result;executed=true;
                 Status.Text="Рабочий комплект подготовлен. Не для прошивки.";
@@ -222,6 +224,6 @@ public sealed partial class ProjectWindow : UserControl
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
-        finally{running=null;if(!closed)RefreshButtons();}
+        finally{cts.Dispose();if(!closed)RefreshButtons();}
     }
 }

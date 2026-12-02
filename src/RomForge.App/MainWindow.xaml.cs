@@ -8,7 +8,7 @@ using RomForge.Core;
 namespace RomForge.App;
 public sealed partial class MainWindow : Window
 {
-    private CancellationTokenSource? running;
+    private readonly UiOperation operation=new();
     private bool closed,picking;
     private ReportOutput? fullReport;
     private sealed record PreparedReport(ReportOutput Full,string[] Summary);
@@ -64,10 +64,10 @@ public sealed partial class MainWindow : Window
         {
             if(!PageBusy())return;
             e.Cancel=true;
-            running?.Cancel();wizard?.RequestCancellation();tools?.RequestCancellation();pipeline?.RequestCancellation();
+            operation.Cancel();wizard?.RequestCancellation();tools?.RequestCancellation();pipeline?.RequestCancellation();
             NavigationStatus.Text="Дождитесь завершения отмены или закройте диалог выбора файла, затем закройте приложение.";
         };
-        Closed+=(_,_)=>{closed=true;ClearReport();running?.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
+        Closed+=(_,_)=>{closed=true;ClearReport();operation.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
     internal void RunUiSmoke()
     {
@@ -97,7 +97,7 @@ public sealed partial class MainWindow : Window
     }
     private bool PageBusy()=>activePage switch
     {
-        "operations"=>running!=null||picking,"projects"=>wizard?.IsBusy==true,"images"=>tools?.IsBusy==true,
+        "operations"=>operation.IsRunning||picking,"projects"=>wizard?.IsBusy==true,"images"=>tools?.IsBusy==true,
         "pipeline"=>pipeline?.IsBusy==true,"recipe"=>recipeEditor?.IsBusy==true,_=>false
     };
     private void Navigate(object sender,SelectionChangedEventArgs e)
@@ -173,7 +173,7 @@ public sealed partial class MainWindow : Window
     private async void PickRecipe(object sender,RoutedEventArgs e)=>await PickFileAsync(Recipe,SelectedKind!=17);
     private async Task PickFileAsync(Microsoft.UI.Xaml.Controls.TextBox target,bool json)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         picking=true;RefreshButtons();
         try
         {
@@ -188,7 +188,7 @@ public sealed partial class MainWindow : Window
     }
     private async void PickWorkspace(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         picking=true;RefreshButtons();
         try
         {
@@ -291,14 +291,14 @@ public sealed partial class MainWindow : Window
     }
     private void EditRecipe(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking||!RecipeIds.TryGetValue(SelectedKind,out string? id))return;
+        if(closed||operation.IsRunning||picking||!RecipeIds.TryGetValue(SelectedKind,out string? id))return;
         if(recipeEditor!=null)return;
         int kind=SelectedKind;
         TextBox target=kind>=32?extraFields["recipe"]:kind is 15 or 16 or 17?Source:Recipe;
         try
         {
             recipeEditor=new RecipeEditorWindow(this,id,target.Text.Trim(),path=>
-            {if(!closed&&SelectedKind==kind&&running==null){target.Text=path;Status.Text="Рецепт сохранён: "+path;}},ReturnFromRecipe);
+            {if(!closed&&SelectedKind==kind&&!operation.IsRunning){target.Text=path;Status.Text="Рецепт сохранён: "+path;}},ReturnFromRecipe);
             ShowPage("recipe",recipeEditor);Navigation.IsEnabled=false;
         }
         catch(Exception error){recipeEditor=null;Status.Text=error.Message;}
@@ -356,7 +356,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task PickAdvanced(TextBox box,string type)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         picking=true;RefreshButtons();
         try
         {
@@ -392,7 +392,7 @@ public sealed partial class MainWindow : Window
     }
     private async void PickDestination(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         picking=true;RefreshButtons();
         try
         {
@@ -408,7 +408,7 @@ public sealed partial class MainWindow : Window
     }
     private async void SaveReport(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking||fullReport==null)return;
+        if(closed||operation.IsRunning||picking||fullReport==null)return;
         ReportOutput content=fullReport;picking=true;RefreshButtons();
         try
         {
@@ -423,30 +423,30 @@ public sealed partial class MainWindow : Window
     }
     private void RefreshButtons()
     {
-        bool idle=running==null&&!picking;
+        bool idle=!operation.IsRunning&&!picking;
         InputForm.IsEnabled=idle;RunButton.IsEnabled=idle;SaveReportButton.IsEnabled=idle&&fullReport!=null;
-        CancelButton.IsEnabled=running!=null&&!running.IsCancellationRequested;Busy.IsActive=running!=null;
+        CancelButton.IsEnabled=operation.CanCancel;Busy.IsActive=operation.IsRunning;
     }
     private void Cancel(object sender,RoutedEventArgs e)
-    {if(closed||running==null)return;running.Cancel();RefreshButtons();Status.Text="Запрошена отмена…";}
+    {if(closed||!operation.IsRunning)return;operation.Cancel();RefreshButtons();Status.Text="Запрошена отмена…";}
     private async void Run(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         int kind=SelectedKind;
         var fields=extraFields.ToDictionary(x=>x.Key,x=>x.Value.Text,StringComparer.Ordinal);
         if(kind==42)fields["replacements"]=string.Join("\n",replacementRows.Select(r=>r.Name.Text.Trim()+"\t"+r.Image.Text.Trim()+"\t"+r.Hash.Text.Trim()));
         var request=new OperationRequest(kind,Source.Text.Trim(),Destination.Text.Trim(),Recipe.Text.Trim(),Budget.Text.Trim(),Slot.Text.Trim());
-        using var cts=new CancellationTokenSource();running=cts;
+        using var cts=operation.Begin();
         ClearReport();RefreshButtons();
         Report.Text="";SummaryList.Children.Clear();TechnicalDetails.Visibility=Visibility.Collapsed;ResultMessage.Text="Обработка данных…";Status.Text="Выполняется…";
         try
         {
             // No native filesystem work on the UI thread; cancellation is cooperative.
-            PreparedReport result=await Task.Run(async()=>
+            PreparedReport result=await cts.RunAsync(async token=>
             {
-                object value=kind>=32?await AdvancedOperations.ExecuteAsync(kind,fields,cts.Token):await Operations.ExecuteAsync(request,cts.Token);
-                cts.Token.ThrowIfCancellationRequested();
-                var report=await ReportOutput.CreateAsync(value,cts.Token);
+                object value=kind>=32?await AdvancedOperations.ExecuteAsync(kind,fields,token):await Operations.ExecuteAsync(request,token);
+                token.ThrowIfCancellationRequested();
+                var report=await ReportOutput.CreateAsync(value,token);
                 try
                 {
                     if(report.Truncated)return new PreparedReport(report,new[]{
@@ -458,7 +458,7 @@ public sealed partial class MainWindow : Window
                     return new PreparedReport(report,summary);
                 }
                 catch{report.Dispose();throw;}
-            },cts.Token);
+            });
             if(!closed)
             {
                 fullReport=result.Full;
@@ -475,7 +475,7 @@ public sealed partial class MainWindow : Window
         catch(Exception error){if(!closed){Status.Text="Ошибка";ResultMessage.Text=error.Message;Report.Text=error.Message;}}
         finally
         {
-            running=null;
+            cts.Dispose();
             if(!closed)RefreshButtons();
         }
     }

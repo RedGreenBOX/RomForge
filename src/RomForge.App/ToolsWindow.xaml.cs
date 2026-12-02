@@ -13,16 +13,16 @@ public sealed partial class ToolsWindow : UserControl
     private int directoryPage;
     private ImageBrowserSession? browser;
     private sealed record PartitionRow(string Name,string Label,ulong Bytes);
-    private CancellationTokenSource? running;
+    private readonly UiOperation operation=new();
     private bool closed,picking;
     private string? listedImage,listedPath,layoutImage,layoutSlot;
     private SuperMetadata? metadata;
     private readonly Dictionary<string,ulong> sizes=new(StringComparer.Ordinal);
 
     private readonly Window owner;
-    internal bool IsBusy=>running!=null||picking;
-    internal void RequestCancellation()=>running?.Cancel();
-    internal void Shutdown(){closed=true;RequestCancellation();if(running==null)ReleaseImage();}
+    internal bool IsBusy=>operation.IsRunning||picking;
+    internal void RequestCancellation()=>operation.Cancel();
+    internal void Shutdown(){closed=true;RequestCancellation();if(!operation.IsRunning)ReleaseImage();}
     internal void ReleaseImage()
     {
         browser?.Dispose();browser=null;listedImage=null;listedPath=null;
@@ -41,7 +41,7 @@ public sealed partial class ToolsWindow : UserControl
         this.owner=owner;
         HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
         InitializeComponent();
-        ImagePath.TextChanged+=(_,_)=>{if(running==null&&browser!=null)ReleaseImage();};
+        ImagePath.TextChanged+=(_,_)=>{if(!operation.IsRunning&&browser!=null)ReleaseImage();};
         
     }
     private static string Required(string value)
@@ -59,29 +59,29 @@ public sealed partial class ToolsWindow : UserControl
     }
     private async Task Run<T>(Func<CancellationToken,T> work,Action<T> display)
     {
-        if(closed||running!=null||picking)return;
-        using var cts=new CancellationTokenSource();running=cts;
+        if(closed||operation.IsRunning||picking)return;
+        using var cts=operation.Begin();
         Tabs.IsEnabled=false;CancelButton.IsEnabled=true;Busy.IsActive=true;Status.Text="Выполняется…";
         try
         {
-            T result=await Task.Run(()=>work(cts.Token),cts.Token);
+            T result=await cts.Run(work);
             if(!closed){display(result);Status.Text="Готово. Без разрешения на прошивку.";}
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally
         {
-            running=null;
+            cts.Dispose();
             if(closed)ReleaseImage();
             if(!closed){Tabs.IsEnabled=true;CancelButton.IsEnabled=false;Busy.IsActive=false;}
         }
     }
     private void Error(Exception e){if(!closed)Status.Text=e.Message;}
     private void Cancel(object sender,RoutedEventArgs e)
-    {if(closed||running==null)return;running.Cancel();CancelButton.IsEnabled=false;Status.Text="Запрошена отмена…";}
+    {if(closed||!operation.IsRunning)return;operation.Cancel();CancelButton.IsEnabled=false;Status.Text="Запрошена отмена…";}
     private async void Browse(object sender,RoutedEventArgs e)
     {
-        if(running!=null||picking||sender is not Button b)return;
+        if(operation.IsRunning||picking||sender is not Button b)return;
         picking=true;Tabs.IsEnabled=false;
         try
         {
@@ -120,7 +120,7 @@ public sealed partial class ToolsWindow : UserControl
     }
     private void MoveDirectoryPage(int delta)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         try
         {
             _=CurrentDirectory();
@@ -130,7 +130,7 @@ public sealed partial class ToolsWindow : UserControl
         catch(Exception error){Error(error);}
     }
     private async void ListImage(object sender,RoutedEventArgs e)
-    {if(closed||running!=null||picking)return;try{string image=Required(ImagePath.Text);string path=VirtualPath.Text;ReleaseImage();await LoadDirectory(image,path);}catch(Exception error){Error(error);}}
+    {if(closed||operation.IsRunning||picking)return;try{string image=Required(ImagePath.Text);string path=VirtualPath.Text;ReleaseImage();await LoadDirectory(image,path);}catch(Exception error){Error(error);}}
     private async void ParentImage(object sender,RoutedEventArgs e)
     {
         try
@@ -191,7 +191,7 @@ public sealed partial class ToolsWindow : UserControl
     private TextEditPreview? preview;
     private async void PreviewConfig(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         try
         {
             var r=CaptureEdit();preview=null;previewRequest=null;workspacePreview=null;
@@ -248,7 +248,7 @@ public sealed partial class ToolsWindow : UserControl
     }
     private async void LoadSuper(object sender,RoutedEventArgs e)
     {
-        if(closed||running!=null||picking)return;
+        if(closed||operation.IsRunning||picking)return;
         metadata=null;layoutImage=null;layoutSlot=null;sizes.Clear();Partitions.ItemsSource=null;
         GroupBars.Children.Clear();CapacitySummary.Text="Загрузите Super для расчёта.";CapacityBar.Value=0;BudgetStatus.IsOpen=false;
         try

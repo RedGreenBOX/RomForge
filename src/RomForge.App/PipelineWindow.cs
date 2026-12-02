@@ -26,11 +26,11 @@ public sealed class PipelineWindow : UserControl
     private readonly ComboBox backend=new(){ItemsSource=new[]{"native-erofs","native-ext4","external"},SelectedIndex=0,Header="Сборщик"};
     private readonly ComboBox format=new(){ItemsSource=new[]{"erofs","ext4"},SelectedIndex=0,Header="Формат"};
     private readonly ComboBox compression=new(){ItemsSource=new[]{"none","lz4","lz4hc"},SelectedIndex=1,Header="Сжатие"};
-    private CancellationTokenSource? running;private bool closed,picking;
+    private readonly UiOperation operation=new();private bool closed,picking;
 
     private readonly Window owner;
-    internal bool IsBusy=>running!=null||picking;
-    internal void RequestCancellation()=>running?.Cancel();
+    internal bool IsBusy=>operation.IsRunning||picking;
+    internal void RequestCancellation()=>operation.Cancel();
     internal void Shutdown(){closed=true;RequestCancellation();}
     public PipelineWindow(Window owner)
     {
@@ -45,7 +45,7 @@ public sealed class PipelineWindow : UserControl
         var scroll=new ScrollViewer{Content=form};Grid.SetRow(scroll,1);root.Children.Add(scroll);
         var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12};
         bottom.Children.Add(cancel);bottom.Children.Add(status);Grid.SetRow(bottom,2);root.Children.Add(bottom);
-        Content=root;cancel.Click+=(_,_)=>{if(running==null)return;cancel.IsEnabled=false;status.Text="Запрошена отмена…";running.Cancel();};
+        Content=root;cancel.Click+=(_,_)=>{if(!operation.IsRunning)return;cancel.IsEnabled=false;status.Text="Запрошена отмена…";operation.Cancel();};
         Heading("1. Реестр внешних инструментов");
         foreach(string id in new[]{"mkfs.erofs","mke2fs","e2fsdroid"})
         {
@@ -87,13 +87,13 @@ public sealed class PipelineWindow : UserControl
     private TextBox Field(string header,string value="")
     {var t=new TextBox{Header=header,Text=value};form.Children.Add(t);return t;}
     private void Button(string label,Action action)
-    {var b=new Button{Content=label};b.Click+=(_,_)=>{if(running==null&&!picking)action();};form.Children.Add(b);}
+    {var b=new Button{Content=label};b.Click+=(_,_)=>{if(!operation.IsRunning&&!picking)action();};form.Children.Add(b);}
     private void AsyncButton(string label,Func<Task> action)
     {
         var b=new Button{Content=label};
         b.Click+=async(_,_)=>
         {
-            if(closed||running!=null||picking)return;
+            if(closed||operation.IsRunning||picking)return;
             try{await action();}catch(Exception e){if(!closed)status.Text=e.Message;}
         };
         form.Children.Add(b);
@@ -161,13 +161,13 @@ public sealed class PipelineWindow : UserControl
         =>RunWork(async t=>ReportOutput.PreviewOnly((await action(t))!,t),display,"Готово. Не для прошивки.");
     private async Task RunWork<T>(Func<CancellationToken,Task<T>> action,Action<T> display,string completed)
     {
-        if(closed||running!=null||picking)return;
-        using var cts=new CancellationTokenSource();running=cts;SetFormEnabled(false);cancel.IsEnabled=true;
+        if(closed||operation.IsRunning||picking)return;
+        using var cts=operation.Begin();SetFormEnabled(false);cancel.IsEnabled=true;
         status.Text="Выполняется…";
-        try{var value=await Task.Run(()=>action(cts.Token),cts.Token);if(!closed){display(value);status.Text=completed;}}
+        try{var value=await cts.RunAsync(action);if(!closed){display(value);status.Text=completed;}}
         catch(OperationCanceledException){if(!closed)status.Text="Отменено";}
         catch(Exception e){if(!closed)status.Text=e.Message;}
-        finally{running=null;if(!closed){SetFormEnabled(true);cancel.IsEnabled=false;}}
+        finally{cts.Dispose();if(!closed){SetFormEnabled(true);cancel.IsEnabled=false;}}
     }
     private async Task Generate(bool save,bool execute)
     {
