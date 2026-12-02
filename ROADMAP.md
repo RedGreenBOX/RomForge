@@ -57,3 +57,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 - [ ] Obtain real ZIP delivery evidence and independent OEM provenance, hardware SKU and anti-rollback validation before any flash approval.
 
 - [x] Add catalog-verified local ZIP fallback in the wizard and an opt-in real-network delivery/cache/extraction harness; CI and live execution pending.
+
+- [x] Inventory optional OTA identity and declared Xiaomi anti-version, reject contradictory metadata, report missing device counter and OEM signature evidence; add offline tests and one path-scoped live CI trigger (execution pending).
+- [ ] Independently verify the real download and hardware anti-rollback/OEM provenance. Keep flashing disabled.

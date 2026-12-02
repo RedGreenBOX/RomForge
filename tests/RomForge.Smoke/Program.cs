@@ -68,7 +68,7 @@ finally { File.Delete(path); }
 static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;};
 (string Name,Func<Task> Run)[] groups=
 [
-    ("xiaomi-firmware",Sync(XiaomiFirmwareChecks.Run)),("xiaomi-firmware-transfer",XiaomiFirmwareTransferChecks.Run),("xiaomi-firmware-network",XiaomiFirmwareNetworkChecks.Run),("probe-tools",ProbeAndToolChecks),("formats",Sync(FormatChecks.Run)),
+    ("xiaomi-firmware",Sync(XiaomiFirmwareChecks.Run)),("xiaomi-firmware-transfer",XiaomiFirmwareTransferChecks.Run),("xiaomi-firmware-network",XiaomiFirmwareNetworkChecks.Run),("xiaomi-firmware-evidence",Sync(XiaomiFirmwareEvidenceChecks.Run)),("probe-tools",ProbeAndToolChecks),("formats",Sync(FormatChecks.Run)),
     ("sparse",Sync(SparseWriterChecks.Run)),("super-metadata",SuperMetadataChecks.Run),
     ("payload",Sync(PayloadExtractionChecks.Run)),("archive",RomArchiveChecks.Run),
     ("filesystem",Sync(FileSystemChecks.Run)),("boot-ext",Sync(BootExtChecks.Run)),

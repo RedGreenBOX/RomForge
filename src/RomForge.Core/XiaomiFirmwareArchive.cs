@@ -6,7 +6,7 @@ namespace RomForge.Core;
 public sealed record XiaomiFirmwareBundle(XiaomiFirmwareRequirement Requirement,XiaomiFirmwareDownload Download);
 public sealed record StagedFirmwareFile(string File,long Bytes,string Sha256);
 public sealed record StagedFirmwarePackage(XiaomiFirmwareRequirement Requirement,string ArchiveSha256,
-    bool TrustedSha256Matched,long Bytes,IReadOnlyList<StagedFirmwareFile> Files,bool FlashApproved=false);
+    bool TrustedSha256Matched,long Bytes,IReadOnlyList<StagedFirmwareFile> Files,bool FlashApproved=false,XiaomiFirmwareEvidence? Evidence=null);
 
 /// <summary>Copies firmware payload files into an isolated review directory. Never executes archive scripts.</summary>
 public static class XiaomiFirmwareArchive
@@ -43,6 +43,7 @@ public static class XiaomiFirmwareArchive
             input.Position=0;
             using var zip=new ZipArchive(input,ZipArchiveMode.Read,true);
             if(zip.Entries.Count>MaxEntries)throw new InvalidDataException("Firmware archive entry limit exceeded.");
+            var evidence=XiaomiFirmwareEvidenceReader.Read(zip,bundle.Requirement,token);
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files=new List<StagedFirmwareFile>();
             byte[] buffer=new byte[128*1024];long total=0;
@@ -86,7 +87,7 @@ public static class XiaomiFirmwareArchive
                 throw new InvalidDataException("Firmware archive changed during extraction.");
             token.ThrowIfCancellationRequested();
             Directory.Move(staging,destination);
-            return new(bundle.Requirement,expected,bundle.Download.TrustedSha256Matched,total,files.AsReadOnly());
+            return new(bundle.Requirement,expected,bundle.Download.TrustedSha256Matched,total,files.AsReadOnly(),Evidence:evidence);
         }
         finally{if(Directory.Exists(staging))Directory.Delete(staging,true);}
     }

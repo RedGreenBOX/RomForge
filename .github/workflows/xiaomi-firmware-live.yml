@@ -1,5 +1,8 @@
 name: Xiaomi firmware live validation
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/xiaomi-firmware-live.yml']
   workflow_dispatch:
     inputs:
       codename:
@@ -33,8 +36,8 @@ jobs:
           dotnet-version: '11.0.x'
       - name: Validate real firmware delivery and review extraction
         env:
-          FW_DEVICE: ${{ inputs.codename }}
-          FW_REGION: ${{ inputs.region }}
-          FW_ANDROID: ${{ inputs.android }}
-          FW_VERSION: ${{ inputs.version }}
+          FW_DEVICE: ${{ inputs.codename || 'onyx' }}
+          FW_REGION: ${{ inputs.region || 'MI' }}
+          FW_ANDROID: ${{ inputs.android || '16' }}
+          FW_VERSION: ${{ inputs.version || 'OS3.0.304.0.WOLMIXM' }}
         run: dotnet run --project tests/RomForge.Smoke -c Release -- --xiaomi-fw-live "$FW_DEVICE" "$FW_REGION" "$FW_ANDROID" "$FW_VERSION" "$RUNNER_TEMP/romforge-fw"

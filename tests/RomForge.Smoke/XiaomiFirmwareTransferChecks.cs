@@ -37,7 +37,7 @@ internal static class XiaomiFirmwareTransferChecks
             if(!check.CacheHit||!check.TrustedSha256Matched||check.FlashApproved)throw new Exception("Verification state mismatch.");
             string extracted=Path.Combine(dir.FullName,"firmware");
             var staged=await XiaomiFirmwareArchive.StageAsync(new(r,check),extracted,1024);
-            if(staged.Files.Count!=1||staged.Bytes!=1||staged.FlashApproved||File.ReadAllBytes(Path.Combine(extracted,"example.bin"))[0]!=42)
+            if(staged.Files.Count!=1||staged.Bytes!=1||staged.FlashApproved||staged.Evidence?.IdentityStatus!="not-declared"||File.ReadAllBytes(Path.Combine(extracted,"example.bin"))[0]!=42)
                 throw new Exception("Firmware staging mismatch.");
             try{await XiaomiFirmwareArchive.StageAsync(new(r,check with{Sha256=new string('0',64)}),Path.Combine(dir.FullName,"invalid"),1024);throw new Exception("Changed archive accepted.");}
             catch(InvalidDataException){}
