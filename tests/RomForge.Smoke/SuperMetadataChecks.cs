@@ -32,6 +32,17 @@ internal static class SuperMetadataChecks
         if (!output.ToArray().AsSpan().SequenceEqual(expected))
             throw new Exception("Linear and zero extents were copied incorrectly.");
 
+        var combined=partition with{SizeBytes=2560,Extents=[new(1,0,40,0),new(1,0,41,0),new(1,1,0,0),new(1,1,0,0),new(1,0,40,0)]};
+        using(var shortInput=new ShortReadStream(image))
+        using(var merged=new MemoryStream())
+        {
+            await SuperPartitionExtractor.CopyAsync(shortInput,combined,merged);
+            var expectedMerged=new byte[2560];
+            image.AsSpan(40*512,1024).CopyTo(expectedMerged);
+            image.AsSpan(40*512,512).CopyTo(expectedMerged.AsSpan(2048));
+            if(!merged.ToArray().SequenceEqual(expectedMerged))throw new Exception("Merged Super extents changed bytes.");
+        }
+
         await RejectCopy(stream, mixed with { SizeBytes = 512, Extents = [new(1, 0, 64, 0)] });
         await RejectCopy(stream, mixed with { SizeBytes = 1024, Extents = [new(1, 0, 40, 0), new(1, 0, 41, 1)] });
 

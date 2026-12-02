@@ -41,9 +41,8 @@ public static class FixedSuperBuilder
                 throw new InvalidDataException("Invalid existing super budget.");
             long primary=12288L+(long)i*geometry.MetadataMaxSize;
             long backup=primary+(long)geometry.MetadataSlotCount*geometry.MetadataMaxSize;
-            byte[] a=new byte[geometry.MetadataMaxSize],b=new byte[geometry.MetadataMaxSize];
-            input.Position=primary;input.ReadExactly(a);input.Position=backup;input.ReadExactly(b);
-            if(!a.AsSpan().SequenceEqual(b))throw new InvalidDataException("Metadata copies differ in slot "+i);
+            if(!await BinaryImageIO.EqualRangesAsync(input,primary,input,backup,geometry.MetadataMaxSize,token))
+                throw new InvalidDataException("Metadata copies differ in slot "+i);
             slots.Add(m);
         }
         var selected=slots[(int)slot];
@@ -118,15 +117,8 @@ public static class FixedSuperBuilder
                     results.Add(new(job.Partition.Name,job.Partition.SizeBytes,Convert.ToHexStringLower(job.Hash),job.Slots));
                 }
                 // Exact metadata-region comparison, then reparse every output slot.
-                long pos=0;byte[] compare=new byte[buffer.Length];
-                input.Position=0;staging.Position=0;
-                while(pos<geometry.MetadataRegionEnd)
-                {
-                    token.ThrowIfCancellationRequested();int n=(int)Math.Min(geometry.MetadataRegionEnd-pos,buffer.Length);
-                    await input.ReadExactlyAsync(buffer.AsMemory(0,n),token);await staging.ReadExactlyAsync(compare.AsMemory(0,n),token);
-                    if(!buffer.AsSpan(0,n).SequenceEqual(compare.AsSpan(0,n)))throw new InvalidDataException("Metadata changed.");
-                    pos+=n;
-                }
+                if(!await BinaryImageIO.EqualRangesAsync(input,0,staging,0,geometry.MetadataRegionEnd,token))
+                    throw new InvalidDataException("Metadata changed.");
                 foreach(var m in slots)if(SuperMetadataReader.Read(staging,m.Slot).BackupUsed)throw new InvalidDataException("Output metadata degraded.");
                 if(staging.Length!=length)throw new InvalidDataException("Output length changed.");
                 staging.Position=0;outputHash=Convert.ToHexStringLower(await SHA256.HashDataAsync(staging,token));

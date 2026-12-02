@@ -125,25 +125,25 @@ public static partial class PayloadReader
                     throw new InvalidDataException("Operation SHA-256 mismatch.");
                 continue;
             }
-            int blobLength=(int)op.Length;
-            var blob=ArrayPool<byte>.Shared.Rent(blobLength);
-            try
-            {
+            // Verify compressed bytes before decoding through a bounded window.
+            // Input must remain stable throughout both passes.
+            using var compressed=new BoundedInputStream(input,input.Position,(long)op.Length,token);
             using var blobHash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            for(int offset=0;offset<blobLength;)
+            long left=(long)op.Length;
+            while(left>0)
             {
                 token.ThrowIfCancellationRequested();
-                int n=Math.Min(bufferSize,blobLength-offset);
-                input.ReadExactly(blob.AsSpan(offset,n));
-                blobHash.AppendData(blob,offset,n);offset+=n;
+                int n=(int)Math.Min(bufferSize,left);
+                compressed.ReadExactly(buffer.AsSpan(0,n));
+                blobHash.AppendData(buffer,0,n);left-=n;
             }
             if(!CryptographicOperations.FixedTimeEquals(blobHash.GetHashAndReset(),op.Hash!))
                 throw new InvalidDataException("Operation SHA-256 mismatch.");
-            using var memory=new MemoryStream(blob,0,blobLength,false);
+            compressed.Position=0;
             using Stream decoded=op.Type switch
             {
-                1=>BZip2Stream.Create(memory,SharpCompress.Compressors.CompressionMode.Decompress,false),
-                8=>new XZStream(memory),
+                1=>BZip2Stream.Create(compressed,SharpCompress.Compressors.CompressionMode.Decompress,false),
+                8=>new XZStream(compressed),
                 _=>throw new NotSupportedException()
             };
             ulong padding=0;bool eof=false;
@@ -166,14 +166,19 @@ public static partial class PayloadReader
                 }
             }
             if(!eof&&decoded.ReadByte()!=-1)throw new InvalidDataException("Decoded operation too large.");
-            }
-            finally{ArrayPool<byte>.Shared.Return(blob);}
         }
         output.Position=0;
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         int count;
-        while((count=output.Read(buffer,0,bufferSize))!=0)
-        {token.ThrowIfCancellationRequested();hash.AppendData(buffer,0,count);}
+        long remainingOutput=(long)part.Size;
+        while(remainingOutput>0)
+        {
+            token.ThrowIfCancellationRequested();
+            count=(int)Math.Min(bufferSize,remainingOutput);
+            output.ReadExactly(buffer.AsSpan(0,count));
+            hash.AppendData(buffer,0,count);remainingOutput-=count;
+        }
+        if(output.Length!=(long)part.Size)throw new InvalidDataException("Partition output size changed.");
         token.ThrowIfCancellationRequested();
         var digest=hash.GetHashAndReset();
         if(!CryptographicOperations.FixedTimeEquals(digest,part.Hash))throw new InvalidDataException("Partition SHA-256 mismatch.");
@@ -185,8 +190,7 @@ public static partial class PayloadReader
         CancellationToken token=default)
     {
         token.ThrowIfCancellationRequested();ImageWorkspace.Ordinary(source);
-        destination=Path.GetFullPath(destination);
-        if(File.Exists(destination))throw new IOException("Destination already exists.");
+        destination=PipelinePaths.NewDirectory(destination);
         string temp=destination+"."+Guid.NewGuid().ToString("N")+".partial";
         bool created=false;
         try

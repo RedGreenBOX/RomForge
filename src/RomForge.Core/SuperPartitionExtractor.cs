@@ -41,18 +41,30 @@ public static class SuperPartitionExtractor
         if (partition.SizeBytes == 0)
             return;
 
-        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        int capacity=(int)Math.Min((ulong)BufferSize,partition.SizeBytes);
+        var buffer = ArrayPool<byte>.Shared.Rent(capacity);
         try
         {
-        foreach (var extent in partition.Extents)
+        for(int i=0;i<partition.Extents.Count;)
         {
-            var bytes = extent.Sectors * SectorSize;
-            if (extent.Type == 0)
+            token.ThrowIfCancellationRequested();
+            var extent=partition.Extents[i++];
+            ulong sectors=extent.Sectors;
+            while(i<partition.Extents.Count)
             {
-                image.Position = (long)(extent.TargetSector * SectorSize);
-                await BinaryImageIO.CopyExactlyAsync(image,output,bytes,buffer.AsMemory(0,BufferSize),token);
+                token.ThrowIfCancellationRequested();
+                var next=partition.Extents[i];
+                if(next.Type!=extent.Type||
+                    (extent.Type==0&&next.TargetSector!=extent.TargetSector+sectors))break;
+                sectors+=next.Sectors;i++;
             }
-            else await BinaryImageIO.WriteZerosAsync(output,bytes,buffer.AsMemory(0,BufferSize),token);
+            ulong bytes=sectors*SectorSize;
+            if(extent.Type==0)
+            {
+                image.Position=(long)(extent.TargetSector*SectorSize);
+                await BinaryImageIO.CopyExactlyAsync(image,output,bytes,buffer.AsMemory(0,capacity),token);
+            }
+            else await BinaryImageIO.WriteZerosAsync(output,bytes,buffer.AsMemory(0,capacity),token);
         }
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }

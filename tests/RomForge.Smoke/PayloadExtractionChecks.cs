@@ -35,6 +35,16 @@ internal static class PayloadExtractionChecks
         byte[] bz=Convert.FromBase64String("QlpoOTFBWSZTWZYBP88AAApCAIAECAAACCAAMMwFU2piCgPF3JFOFCQlgE/zwA==");
         byte[] xz=Convert.FromBase64String("/Td6WFoAAAFpIt42AgAhARYAAAB0L+Wj4A//ABldACnv+7/+o7Fe5fg/sqomVfhocEFwFQ4kGM8AAAAAVo37AgABMYAgAAAAeR+nHT4wDYsCAAAAAAFZWg==");
         Check(0,raw,raw);Check(1,bz,raw);Check(8,xz,raw);Check(6,[],new byte[4096]);
+        foreach(var (type,blob) in new (ulong Type,byte[] Blob)[]{(1,bz),(8,xz)})
+        {
+            var guarded=Fixture(type,blob,raw).Concat(Enumerable.Repeat((byte)0xab,8192)).ToArray();
+            using var input=new ShortReadStream(guarded);
+            using var output=new MemoryStream();
+            var result=PayloadReader.Extract(input,output,"system",4096);
+            if(!output.ToArray().SequenceEqual(raw)||result.Bytes!=4096||!input.CanRead)
+                throw new Exception("Bounded compressed operation mismatch.");
+            Reject<InvalidDataException>(()=>PayloadReader.Extract(new ShortReadStream(Fixture(type,blob,raw,true)),new MemoryStream(),"system",4096));
+        }
         Reject<InvalidDataException>(()=>PayloadReader.Extract(new MemoryStream(Fixture(0,raw,raw,true)),new MemoryStream(),"system",4096));
         Reject<InvalidDataException>(()=>PayloadReader.Extract(new MemoryStream(Fixture(0,raw,raw,overlap:true)),new MemoryStream(),"system",4096));
         Reject<InvalidDataException>(()=>PayloadReader.Extract(new MemoryStream(Fixture(0,raw,raw)),new MemoryStream(),"system",4095));
@@ -65,6 +75,6 @@ internal static class PayloadExtractionChecks
             if(File.Exists(dest)||dir.EnumerateFiles("*.partial").Any())throw new Exception("Failed RAW extraction published output.");
         }
         finally{dir.Delete(true);}
-        Console.WriteLine("17 payload extraction checks passed");
+        Console.WriteLine("21 payload extraction checks passed");
     }
 }

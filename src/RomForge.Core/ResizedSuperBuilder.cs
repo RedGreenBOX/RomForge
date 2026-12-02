@@ -28,8 +28,7 @@ public static class ResizedSuperBuilder
             throw new NotSupportedException("Healthy full single-device RAW super required.");
         // For now all slots must describe exactly the same layout. Do not overwrite a
         // distinct inactive-slot layout or pretend to preserve live snapshot state.
-        byte[] reference=new byte[geo.MetadataMaxSize],copy=new byte[geo.MetadataMaxSize];
-        input.Position=12288L+(long)recipe.Slot*geo.MetadataMaxSize;input.ReadExactly(reference);
+        long referenceOffset=12288L+(long)recipe.Slot*geo.MetadataMaxSize;
         for(uint i=0;i<geo.MetadataSlotCount;i++)
         {
             token.ThrowIfCancellationRequested();
@@ -37,8 +36,8 @@ public static class ResizedSuperBuilder
             if(m.BackupUsed)throw new InvalidDataException("Degraded metadata slot.");
             foreach(long offset in new[]{12288L+(long)i*geo.MetadataMaxSize,12288L+(long)(geo.MetadataSlotCount+i)*geo.MetadataMaxSize})
             {
-                input.Position=offset;input.ReadExactly(copy);
-                if(!copy.AsSpan().SequenceEqual(reference))throw new NotSupportedException("Distinct metadata slot layouts are not supported.");
+                if(!await BinaryImageIO.EqualRangesAsync(input,referenceOffset,input,offset,geo.MetadataMaxSize,token))
+                    throw new NotSupportedException("Distinct metadata slot layouts are not supported.");
             }
         }
         if(!SuperBudgetPlanner.Analyze(template,new Dictionary<string,ulong>(),0).AggregateFits)

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 
 namespace RomForge.Core;
@@ -12,6 +13,42 @@ internal static class BinaryImageIO
             throw new InvalidDataException(error);
         input.Position=(long)offset;
         input.ReadExactly(destination);
+    }
+
+    internal static async Task<bool> EqualRangesAsync(Stream first,long firstOffset,Stream second,long secondOffset,
+        long bytes,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(!first.CanRead||!first.CanSeek||!second.CanRead||!second.CanSeek||
+            bytes<0||firstOffset<0||secondOffset<0||firstOffset>first.Length||secondOffset>second.Length||
+            bytes>first.Length-firstOffset||bytes>second.Length-secondOffset)
+            throw new InvalidDataException("Comparison range outside image.");
+        if(bytes==0)return true;
+        int capacity=(int)Math.Min(64*1024,bytes);
+        byte[] a=ArrayPool<byte>.Shared.Rent(capacity);
+        byte[]? b=null;
+        try
+        {
+            b=ArrayPool<byte>.Shared.Rent(capacity);
+            long pos=0;
+            while(pos<bytes)
+            {
+                token.ThrowIfCancellationRequested();
+                int n=(int)Math.Min(capacity,bytes-pos);
+                first.Position=firstOffset+pos;
+                await first.ReadExactlyAsync(a.AsMemory(0,n),token).ConfigureAwait(false);
+                second.Position=secondOffset+pos;
+                await second.ReadExactlyAsync(b.AsMemory(0,n),token).ConfigureAwait(false);
+                if(!a.AsSpan(0,n).SequenceEqual(b.AsSpan(0,n)))return false;
+                pos+=n;
+            }
+            token.ThrowIfCancellationRequested();return true;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(a);
+            if(b!=null)ArrayPool<byte>.Shared.Return(b);
+        }
     }
 
     private static void ValidateTransfer(Stream input,Stream output,ulong bytes,int capacity,CancellationToken token)
