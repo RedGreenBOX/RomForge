@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace RomForge.Core;
 
 public sealed record PortProject(int SchemaVersion,string Name,string ProfileFile,string AdapterFile,string BaseDirectory,
-    string DonorDirectory,string StockDirectory,string OutputDirectory,long MaxBytes,bool AutoFirmware=false,string? FirmwareSha256=null)
+    string DonorDirectory,string StockDirectory,string OutputDirectory,long MaxBytes,bool AutoFirmware=false,string? FirmwareSha256=null,string? FirmwareArchive=null)
 {
     public static PortProject ReadFile(string filename)=>Validate(RecipeJson.Read<PortProject>(filename));
     public static PortProject Validate(PortProject p)
@@ -16,8 +16,11 @@ public sealed record PortProject(int SchemaVersion,string Name,string ProfileFil
             return Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
         }
         string? firmwarePin=string.IsNullOrWhiteSpace(p.FirmwareSha256)?null:SuperBuildRecipe.Digest(p.FirmwareSha256.Trim());
-        if(!p.AutoFirmware&&firmwarePin!=null)throw new InvalidDataException("Firmware pin requires automatic firmware preparation.");
-        var result=p with{FirmwareSha256=firmwarePin,ProfileFile=Full(p.ProfileFile),AdapterFile=Full(p.AdapterFile),
+        string? archive=string.IsNullOrWhiteSpace(p.FirmwareArchive)?null:Full(p.FirmwareArchive.Trim());
+        if(!p.AutoFirmware&&(firmwarePin!=null||archive!=null))throw new InvalidDataException("Firmware options require firmware preparation.");
+        if(archive!=null&&!Path.GetExtension(archive).Equals(".zip",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Firmware archive must be a ZIP file.");
+        var result=p with{FirmwareArchive=archive,FirmwareSha256=firmwarePin,ProfileFile=Full(p.ProfileFile),AdapterFile=Full(p.AdapterFile),
             BaseDirectory=Full(p.BaseDirectory),DonorDirectory=Full(p.DonorDirectory),
             StockDirectory=Full(p.StockDirectory),OutputDirectory=Full(p.OutputDirectory)};
         var inputs=new[]{result.BaseDirectory,result.DonorDirectory,result.StockDirectory};
@@ -90,11 +93,17 @@ public static class ProjectPlanner
         if(p.AutoFirmware)
         {
             var requirement=XiaomiFirmwareArchive.RequireStock(snapshot.Analysis);
-            string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if(string.IsNullOrWhiteSpace(local))throw new IOException("Local application data path unavailable.");
-            string cache=Path.Combine(local,"RomForge","FirmwareCache");
-            var downloaded=await XiaomiFirmwareDownloader.DownloadAsync(requirement.Codename,requirement.Region,
-                requirement.AndroidMajor,requirement.ExactVersion,cache,p.FirmwareSha256,token);
+            XiaomiFirmwareDownload downloaded;
+            if(p.FirmwareArchive!=null)
+                downloaded=await XiaomiFirmwareDownloader.ImportLocalAsync(requirement,p.FirmwareArchive,p.FirmwareSha256,token);
+            else
+            {
+                string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if(string.IsNullOrWhiteSpace(local))throw new IOException("Local application data path unavailable.");
+                string cache=Path.Combine(local,"RomForge","FirmwareCache");
+                downloaded=await XiaomiFirmwareDownloader.DownloadAsync(requirement.Codename,requirement.Region,
+                    requirement.AndroidMajor,requirement.ExactVersion,cache,p.FirmwareSha256,token);
+            }
             firmware=new(requirement,downloaded);
         }
         // Executor performs fresh analysis and checks all selected image and firmware digests.

@@ -39,7 +39,7 @@ public sealed partial class ProjectWindow : UserControl
         if(!long.TryParse(MaxGiB.Text,NumberStyles.None,CultureInfo.InvariantCulture,out long gib)||gib is <1 or >1024)
             throw new ArgumentException("Лимит: целое число от 1 до 1024 ГиБ.");
         return PortProject.Validate(new(1,ProjectName.Text.Trim(),ProfilePath.Text.Trim(),AdapterPath.Text.Trim(),
-            BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024),AutoFirmware.IsChecked==true,FirmwarePin.Text.Trim()));
+            BasePath.Text.Trim(),DonorPath.Text.Trim(),StockPath.Text.Trim(),OutputPath.Text.Trim(),checked(gib*1024*1024*1024),AutoFirmware.IsChecked==true,FirmwarePin.Text.Trim(),FirmwareArchive.Text.Trim()));
     }
     private string[] Selected()=>Candidates.SelectedItems.OfType<CandidateRow>().Select(x=>x.Partition).ToArray();
     private ProjectAnalysis CurrentAnalysis()
@@ -75,11 +75,11 @@ public sealed partial class ProjectWindow : UserControl
         picking=true;RefreshButtons();
         try
         {
-            if(tag is "profile" or "adapter")
+            if(tag is "profile" or "adapter" or "firmware")
             {
-                var picker=new FileOpenPicker();picker.FileTypeFilter.Add(".json");InitPicker(picker);
+                var picker=new FileOpenPicker();picker.FileTypeFilter.Add(tag=="firmware"?".zip":".json");InitPicker(picker);
                 var file=await picker.PickSingleFileAsync();
-                if(file!=null&&!closed)(tag=="profile"?ProfilePath:AdapterPath).Text=file.Path;
+                if(file!=null&&!closed)(tag switch{"profile"=>ProfilePath,"adapter"=>AdapterPath,_=>FirmwareArchive}).Text=file.Path;
             }
             else
             {
@@ -109,7 +109,7 @@ public sealed partial class ProjectWindow : UserControl
                 throw new InvalidDataException("GUI принимает лимиты в целых ГиБ до 1024.");
             ProjectName.Text=p.Name;ProfilePath.Text=p.ProfileFile;AdapterPath.Text=p.AdapterFile;
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
-            AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";
+            AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";FirmwareArchive.Text=p.FirmwareArchive??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
             ProjectFile.Text=file.Path;snapshot=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
@@ -190,7 +190,7 @@ public sealed partial class ProjectWindow : UserControl
                 {
                     var recipe=ProjectPlanner.CreateRecipe(current,selected);
                     return current.Project.AutoFirmware
-                        ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),flashApproved=false},token)
+                        ?ReportOutput.PreviewOnly(new{recipe,firmware=XiaomiFirmwareArchive.RequireStock(current.Analysis),localArchive=current.Project.FirmwareArchive,flashApproved=false},token)
                         :ReportOutput.PreviewOnly(recipe,token);
                 });
                 if(closed)return;

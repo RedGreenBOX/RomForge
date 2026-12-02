@@ -28,13 +28,39 @@ public static class XiaomiFirmwareDownloader
         http.DefaultRequestHeaders.UserAgent.ParseAdd("RomForge/1.0");
         return await DownloadWithClientAsync(http,codename,region,android,version,cacheDirectory,trustedSha256,token).ConfigureAwait(false);
     }
+    /// <summary>Verify a manually acquired archive against the exact upstream catalog release.</summary>
+    public static async Task<XiaomiFirmwareDownload> ImportLocalAsync(XiaomiFirmwareRequirement requirement,string path,
+        string? trustedSha256=null,CancellationToken token=default)
+    {
+        using var handler=new HttpClientHandler{AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.All};
+        using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(45)};
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("RomForge/1.0");
+        return await ImportLocalWithClientAsync(http,requirement,path,trustedSha256,token).ConfigureAwait(false);
+    }
+    internal static async Task<XiaomiFirmwareDownload> ImportLocalWithClientAsync(HttpClient http,XiaomiFirmwareRequirement requirement,
+        string path,string? trustedSha256,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(string.IsNullOrWhiteSpace(requirement.ExactVersion))throw new ArgumentException("Exact firmware version required.");
+        string? pin=NormalizePin(trustedSha256);
+        var result=await XiaomiFirmwareCatalog.SearchWithClientAsync(http,requirement.Codename,requirement.Region,
+            requirement.AndroidMajor,requirement.ExactVersion,token).ConfigureAwait(false);
+        var candidate=result.Suggested??throw new InvalidDataException("No unambiguous exact firmware match.");
+        var delivery=ParseDelivery(await XiaomiFirmwareCatalog.ReadPageAsync(http,candidate.DetailsUrl,token).ConfigureAwait(false));
+        return await VerifyAsync(path,delivery.Md5,pin,candidate.Version,false,token).ConfigureAwait(false);
+    }
+    private static string? NormalizePin(string? trustedSha256)
+    {
+        string? pin=string.IsNullOrWhiteSpace(trustedSha256)?null:trustedSha256.Trim().ToLowerInvariant();
+        if(pin!=null&&(pin.Length!=64||!pin.All(char.IsAsciiHexDigit)))throw new ArgumentException("Invalid trusted SHA-256.");
+        return pin;
+    }
     internal static async Task<XiaomiFirmwareDownload> DownloadWithClientAsync(HttpClient http,string codename,string region,int android,string version,
         string cacheDirectory,string? trustedSha256,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if(string.IsNullOrWhiteSpace(version))throw new ArgumentException("Exact firmware version required.");
-        string? pin=string.IsNullOrWhiteSpace(trustedSha256)?null:trustedSha256.Trim().ToLowerInvariant();
-        if(pin!=null&&(pin.Length!=64||!pin.All(char.IsAsciiHexDigit)))throw new ArgumentException("Invalid trusted SHA-256.");
+        string? pin=NormalizePin(trustedSha256);
         var result=await XiaomiFirmwareCatalog.SearchWithClientAsync(http,codename,region,android,version,token).ConfigureAwait(false);
         var candidate=result.Suggested??throw new InvalidDataException("No unambiguous exact firmware match.");
         var delivery=ParseDelivery(await XiaomiFirmwareCatalog.ReadPageAsync(http,candidate.DetailsUrl,token).ConfigureAwait(false));

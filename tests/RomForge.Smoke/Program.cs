@@ -78,6 +78,20 @@ static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;}
     ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
     ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run)),("operation-adapters",OperationAdapterChecks.Run),("sparse-virtual",SparseVirtualChecks.Run),("report-output",ReportOutputChecks.Run),("binary-transfer",BinaryTransferChecks.Run),("malformed-input",Sync(MalformedInputChecks.Run)),("filesystem-mutations",Sync(FileSystemMutationChecks.Run)),("container-mutations",Sync(ContainerMutationChecks.Run)),("tool-limits",ToolLimitChecks.Run),("real-image-harness",RealImageChecks.Smoke),("ui-operation",UiOperationChecks.Run)
 ];
+if(args.Length==6&&args[0]=="--xiaomi-fw-live")
+{
+    int android=int.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture);
+    using var cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(25));
+    var req=new XiaomiFirmwareRequirement(args[1],args[2],android,args[4]);
+    string cache=Path.GetFullPath(args[5]);
+    var download=await XiaomiFirmwareDownloader.DownloadAsync(req.Codename,req.Region,req.AndroidMajor,req.ExactVersion,cache,null,cancellation.Token);
+    var verified=await XiaomiFirmwareDownloader.DownloadAsync(req.Codename,req.Region,req.AndroidMajor,req.ExactVersion,cache,null,cancellation.Token);
+    if(!verified.CacheHit||verified.Sha256!=download.Sha256||verified.FlashApproved)
+        throw new InvalidDataException("Live cache verification failed.");
+    var staged=await XiaomiFirmwareArchive.StageAsync(new(req,verified),Path.Combine(cache,"review-"+Guid.NewGuid().ToString("N")),4L*1024*1024*1024,cancellation.Token);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{download,staged},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+    return 0;
+}
 if(args.Length==2&&args[0]=="--reference-fixtures")
 {
     await ReferenceImageChecks.Generate(args[1]);return 0;

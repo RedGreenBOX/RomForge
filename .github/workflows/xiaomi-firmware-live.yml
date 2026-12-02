@@ -1,0 +1,40 @@
+name: Xiaomi firmware live validation
+on:
+  workflow_dispatch:
+    inputs:
+      codename:
+        description: Device codename
+        required: true
+        default: onyx
+      region:
+        description: Exact region (MI/EU/CN/IN/etc.)
+        required: true
+        default: MI
+      android:
+        description: Android major
+        required: true
+        default: '16'
+      version:
+        description: Exact stable release
+        required: true
+        default: OS3.0.304.0.WOLMIXM
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - name: Validate real firmware delivery and review extraction
+        env:
+          FW_DEVICE: ${{ inputs.codename }}
+          FW_REGION: ${{ inputs.region }}
+          FW_ANDROID: ${{ inputs.android }}
+          FW_VERSION: ${{ inputs.version }}
+        run: dotnet run --project tests/RomForge.Smoke -c Release -- --xiaomi-fw-live "$FW_DEVICE" "$FW_REGION" "$FW_ANDROID" "$FW_VERSION" "$RUNNER_TEMP/romforge-fw"

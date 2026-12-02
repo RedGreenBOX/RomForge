@@ -87,7 +87,15 @@ internal static class XiaomiFirmwareNetworkChecks
                 if(!cached.CacheHit||server.Transfers!=expected)throw new Exception("Cache triggered a binary transfer.");
                 if(scenario=="fresh")
                 {
-                    var bundle=new XiaomiFirmwareBundle(new(Device,"MI",16,Version),cached);
+                    var requirement=new XiaomiFirmwareRequirement(Device,"MI",16,Version);
+                    var imported=await XiaomiFirmwareDownloader.ImportLocalWithClientAsync(client,requirement,path,sha,default);
+                    if(imported.Sha256!=cached.Sha256||!imported.TrustedSha256Matched||imported.FlashApproved||server.Transfers!=expected)
+                        throw new Exception("Local import did not verify against the exact release.");
+                    string corrupt=Path.Combine(cache,"corrupt.zip");
+                    await File.WriteAllBytesAsync(corrupt,new byte[zip.Length]);
+                    try{await XiaomiFirmwareDownloader.ImportLocalWithClientAsync(client,requirement,corrupt,sha,default);throw new Exception("Invalid local ZIP accepted.");}
+                    catch(InvalidDataException){}
+                    var bundle=new XiaomiFirmwareBundle(requirement,cached);
                     var staged=await XiaomiFirmwareArchive.StageAsync(bundle,Path.Combine(cache,"staged"),4096);
                     if(staged.Files.Count!=1||staged.Bytes!=4096||staged.FlashApproved)throw new Exception("Downloaded firmware staging failed.");
                 }

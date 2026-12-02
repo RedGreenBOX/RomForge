@@ -19,6 +19,7 @@ public sealed partial class ProjectWindow
     private TextBox StockPath = null!;
     private CheckBox AutoFirmware = null!;
     private TextBox FirmwarePin = null!;
+    private TextBox FirmwareArchive = null!;
     private TextBox OutputPath = null!;
     private TextBox MaxGiB = null!;
     private TextBox ProjectFile = null!;
@@ -184,6 +185,16 @@ public sealed partial class ProjectWindow
         FirmwarePin = new TextBox();
         FirmwarePin.Header = "Доверенный SHA-256 архива FW (необязательно)";
         element9.Children.Add(FirmwarePin);
+        var fwRow = new Grid {ColumnSpacing=8};
+        fwRow.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        fwRow.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        FirmwareArchive = new TextBox{Header="Локальный ZIP FW (необязательно, вместо скачивания)"};
+        fwRow.Children.Add(FirmwareArchive);
+        var fwBrowse=new Button{Content="…",Tag="firmware",VerticalAlignment=VerticalAlignment.Bottom};
+        Grid.SetColumn(fwBrowse,1);
+        fwBrowse.Click+=Browse;
+        fwRow.Children.Add(fwBrowse);
+        element9.Children.Add(fwRow);
         OutputPath = new TextBox();
         OutputPath.Header = "Новая папка результата";
         element9.Children.Add(OutputPath);
