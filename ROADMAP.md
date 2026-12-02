@@ -49,3 +49,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add opt-in exact stock firmware preparation in the native project wizard, persisted settings, isolated extraction and review manifest (CI and live network pending).
 - [ ] Resume partial transfers, validate delivery and actual firmware compatibility on hardware.
+
+- [x] Add HTTP Range resume and per-package locking with strict range validation and final full checksum checks (offline tests added, CI pending).
+- [ ] Validate actual delivery, resume and device-specific FW/rollback/signature compatibility end-to-end.

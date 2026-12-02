@@ -35,54 +35,118 @@ public static class XiaomiFirmwareDownloader
         var delivery=ParseDelivery(await XiaomiFirmwareCatalog.ReadPageAsync(http,candidate.DetailsUrl,token).ConfigureAwait(false));
         string cache=Path.GetFullPath(cacheDirectory);
         Directory.CreateDirectory(cache);
+        for(DirectoryInfo? d=new(cache);d!=null;d=d.Parent)
+            if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked firmware cache directory.");
         string path=Path.Combine(cache,candidate.Codename+"-"+candidate.Version+"-"+delivery.Md5+".zip");
+        string temp=path+".part",lockPath=path+".lock";
+        if(File.Exists(lockPath))ImageWorkspace.Ordinary(lockPath);
+        using var cacheLock=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         if(File.Exists(path))return await VerifyAsync(path,delivery.Md5,pin,candidate.Version,true,token).ConfigureAwait(false);
-        string temp=Path.Combine(cache,".fw-"+Guid.NewGuid().ToString("N")+".part");
+        if(File.Exists(temp))ImageWorkspace.Ordinary(temp);
         try
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(30));
-            using var response=await OpenDownloadAsync(http,delivery.DownloadUrl,timeout.Token).ConfigureAwait(false);
-            if(response.Content.Headers.ContentType?.MediaType?.Contains("html",StringComparison.OrdinalIgnoreCase)==true)
-                throw new InvalidDataException("Firmware host returned a landing page rather than a ZIP.");
-            if(response.Content.Headers.ContentLength is >MaxBytes or 0)throw new InvalidDataException("Invalid firmware length.");
-            using(var input=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false))
-            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,true))
+            long offset=File.Exists(temp)?new FileInfo(temp).Length:0;
+            if(offset>MaxBytes)throw new InvalidDataException("Partial firmware exceeds size limit.");
+            // A complete partial may remain after cancellation during verification.
+            if(offset>0)
             {
-                byte[] buffer=new byte[128*1024];long total=0;int count;
-                while((count=await input.ReadAsync(buffer.AsMemory(),timeout.Token).ConfigureAwait(false))!=0)
+                try
                 {
-                    total+=count;if(total>MaxBytes)throw new InvalidDataException("Firmware size limit exceeded.");
-                    await output.WriteAsync(buffer.AsMemory(0,count),timeout.Token).ConfigureAwait(false);
+                    var existing=await VerifyAsync(temp,delivery.Md5,pin,candidate.Version,false,timeout.Token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();File.Move(temp,path,false);
+                    return existing with{Path=path};
                 }
-                if(response.Content.Headers.ContentLength is long length&&length!=total)throw new InvalidDataException("Incomplete transfer.");
+                catch(InvalidDataException){}
             }
+            using var first=await OpenDownloadAsync(http,delivery.DownloadUrl,offset,timeout.Token).ConfigureAwait(false);
+            if(first.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                using var fresh=await OpenDownloadAsync(http,delivery.DownloadUrl,0,timeout.Token).ConfigureAwait(false);
+                await ReceiveAsync(fresh,temp,0,timeout.Token).ConfigureAwait(false);
+            }
+            else await ReceiveAsync(first,temp,offset,timeout.Token).ConfigureAwait(false);
             var verified=await VerifyAsync(temp,delivery.Md5,pin,candidate.Version,false,timeout.Token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             File.Move(temp,path,false);
             return verified with{Path=path};
         }
-        finally{if(File.Exists(temp))File.Delete(temp);}
+        catch(InvalidDataException)
+        {
+            if(File.Exists(temp))File.Delete(temp);
+            throw;
+        }
     }
-    private static async Task<HttpResponseMessage> OpenDownloadAsync(HttpClient http,Uri url,CancellationToken token)
+
+    /// <summary>Validate server range metadata before any local append. HTTP 200 means restart.</summary>
+    public static (long Start,long? Total) TransferRange(HttpResponseMessage response,long offset)
+    {
+        if(offset<0||offset>MaxBytes)throw new InvalidDataException("Invalid partial length.");
+        if(response.Content.Headers.ContentEncoding.Any(x=>!x.Equals("identity",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Encoded firmware transport is unsupported.");
+        if(response.Content.Headers.ContentType?.MediaType?.Contains("html",StringComparison.OrdinalIgnoreCase)==true)
+            throw new InvalidDataException("Firmware host returned a landing page rather than a ZIP.");
+        long? length=response.Content.Headers.ContentLength;
+        if(length is >MaxBytes or <=0)throw new InvalidDataException("Invalid firmware length.");
+        if(response.StatusCode==HttpStatusCode.OK)
+        {
+            if(response.Content.Headers.ContentRange!=null)throw new InvalidDataException("Unexpected range in HTTP 200.");
+            return(0,length);
+        }
+        if(response.StatusCode!=HttpStatusCode.PartialContent||offset==0)
+            throw new InvalidDataException("Unexpected firmware transfer status.");
+        var range=response.Content.Headers.ContentRange;
+        if(range==null||range.Unit!="bytes"||range.From!=offset||range.Length is not long total||
+            total<=offset||total>MaxBytes||range.To!=total-1||
+            (length.HasValue&&length.Value!=total-offset))
+            throw new InvalidDataException("Firmware Content-Range does not match the saved partial.");
+        return(offset,total);
+    }
+
+    private static async Task ReceiveAsync(HttpResponseMessage response,string temp,long offset,CancellationToken token)
+    {
+        var plan=TransferRange(response,offset);
+        using var input=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var output=new FileStream(temp,plan.Start==0?FileMode.Create:FileMode.Open,FileAccess.Write,FileShare.None,128*1024,true);
+        if(plan.Start>0&&output.Length!=plan.Start)throw new InvalidDataException("Partial firmware changed before resume.");
+        output.Position=plan.Start;
+        byte[] buffer=new byte[128*1024];long total=plan.Start;int count;
+        while((count=await input.ReadAsync(buffer.AsMemory(),token).ConfigureAwait(false))!=0)
+        {
+            total+=count;
+            if(total>MaxBytes||(plan.Total.HasValue&&total>plan.Total.Value))throw new InvalidDataException("Firmware size limit exceeded.");
+            await output.WriteAsync(buffer.AsMemory(0,count),token).ConfigureAwait(false);
+        }
+        if(plan.Total.HasValue&&plan.Total.Value!=total)
+            throw new IOException("Incomplete firmware transfer; partial retained for resume.");
+        await output.FlushAsync(token).ConfigureAwait(false);
+    }
+
+    private static async Task<HttpResponseMessage> OpenDownloadAsync(HttpClient http,Uri url,long offset,CancellationToken token)
     {
         for(int hops=0;hops<6;hops++)
         {
             if(url.Scheme!="https"||!url.IsDefaultPort||url.UserInfo.Length!=0||url.Host is not ("xmfirmwareupdater.com" or "xmfwdl.com"))
                 throw new InvalidDataException("Firmware redirect host is not allowlisted: "+url.Host);
-            var response=await http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
+            using var request=new HttpRequestMessage(HttpMethod.Get,url);
+            if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
+            var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
             if((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
             {
                 using(response){url=new Uri(url,response.Headers.Location??throw new InvalidDataException("Missing redirect location."));}
                 continue;
             }
-            if(response.StatusCode!=HttpStatusCode.OK){response.Dispose();throw new HttpRequestException("Firmware host did not return HTTP 200.");}
-            return response;
+            if(response.StatusCode==HttpStatusCode.OK||offset>0&&response.StatusCode is (HttpStatusCode.PartialContent or HttpStatusCode.RequestedRangeNotSatisfiable))
+                return response;
+            response.Dispose();throw new HttpRequestException("Firmware host did not return an acceptable transfer status.");
         }
         throw new InvalidDataException("Firmware redirect limit exceeded.");
     }
+
     public static async Task<XiaomiFirmwareDownload> VerifyAsync(string path,string expectedMd5,string? trustedSha256,string version,bool cacheHit,CancellationToken token=default)
     {
+        ImageWorkspace.Ordinary(path);
         using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);
         if(input.Length==0||input.Length>MaxBytes)throw new InvalidDataException("Invalid firmware archive length.");
         using var md5=IncrementalHash.CreateHash(HashAlgorithmName.MD5);

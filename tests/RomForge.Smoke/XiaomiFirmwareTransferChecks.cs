@@ -12,6 +12,19 @@ internal static class XiaomiFirmwareTransferChecks
         catch(InvalidDataException){}
         var link=XiaomiFirmwareDownloader.ParseDelivery("<a href='/go/f13857-oYM_20Mk0o/'>Download</a> MD5 e944ea4ba8597a274ca5dfbea41c934b");
         if(link.DownloadUrl.Host!="xmfirmwareupdater.com"||link.Md5!="e944ea4ba8597a274ca5dfbea41c934b")throw new Exception("Delivery mismatch.");
+        using(var response=new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent))
+        {
+            response.Content=new ByteArrayContent(new byte[50]);
+            response.Content.Headers.ContentRange=new System.Net.Http.Headers.ContentRangeHeaderValue(50,99,100);
+            if(XiaomiFirmwareDownloader.TransferRange(response,50)!=(50L,(long?)100))throw new Exception("Valid resume range rejected.");
+            try{XiaomiFirmwareDownloader.TransferRange(response,49);throw new Exception("Wrong resume range accepted.");}
+            catch(InvalidDataException){}
+        }
+        using(var response=new HttpResponseMessage(System.Net.HttpStatusCode.OK))
+        {
+            response.Content=new ByteArrayContent(new byte[100]);
+            if(XiaomiFirmwareDownloader.TransferRange(response,50)!=(0L,(long?)100))throw new Exception("HTTP 200 restart failed.");
+        }
         var dir=Directory.CreateTempSubdirectory("romforge-fw-");
         try
         {
