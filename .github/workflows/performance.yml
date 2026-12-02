@@ -5,8 +5,7 @@ on:
     branches: [main]
     paths:
       - 'src/RomForge.Core/**'
-      - 'tests/RomForge.Smoke/PerformanceChecks.cs'
-      - 'tests/RomForge.Smoke/ReferenceImageChecks.cs'
+      - 'tests/RomForge.Smoke/**'
       - '.github/workflows/performance.yml'
 permissions:
   contents: read

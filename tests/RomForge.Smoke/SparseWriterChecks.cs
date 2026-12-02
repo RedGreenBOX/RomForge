@@ -56,6 +56,18 @@ internal static class SparseWriterChecks
             var read=SparseConverter.Expand(packed,unpacked,sample.Length);
             Assert(read.Crc32==written.Crc32&&unpacked.ToArray().SequenceEqual(sample));
         }
+        // Nonzero fill words, long RAW runs and pooled buffers across unusual block sizes.
+        foreach(int size in new[]{12,4096,65536,1024*1024})
+        {
+            byte[] sample=new byte[size*3];random.NextBytes(sample);
+            for(int i=size;i<2*size;i+=4)BinaryPrimitives.WriteUInt32LittleEndian(sample.AsSpan(i),0x12345678);
+            using var packed=new MemoryStream();
+            var written=SparseConverter.Encode(new ShortReadStream(sample),packed,size);
+            Assert(written.Crc32==ReferenceCrc(sample));
+            packed.Position=0;using var unpacked=new MemoryStream();
+            SparseConverter.Expand(packed,unpacked,sample.Length);
+            Assert(unpacked.ToArray().SequenceEqual(sample));
+        }
         string dir=Path.Combine(Path.GetTempPath(),"romforge-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try
         {

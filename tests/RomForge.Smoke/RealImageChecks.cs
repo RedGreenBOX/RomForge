@@ -136,7 +136,7 @@ internal static class RealImageChecks
                         input.Position=0;
                         using var output=new FileStream(Path.Combine(temp.FullName,"partition.img"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.DeleteOnClose);
                         var extracted=PayloadReader.Extract(input,output,recipe.Partition,recipe.MaxHashBytes,token);
-                        otaHash=extracted.Sha256;otaBytes=extracted.Bytes;
+                        otaHash=Digest(extracted.Sha256);otaBytes=extracted.Bytes;
                         if(otaHash!=partitionPin)throw new InvalidDataException("Independent partition digest mismatch.");
                     }
                     finally{temp.Delete(true);}
@@ -176,6 +176,7 @@ internal static class RealImageChecks
                 throw new Exception("Local report mismatch.");
             async Task Reject(Recipe bad)
             {try{await Inspect(bad,default);}catch(InvalidDataException){return;}throw new Exception("Invalid real image recipe accepted.");}
+            await Inspect(recipe with{Sha256=pin.ToUpperInvariant(),PartitionSha256=rawPin.ToUpperInvariant()},default);
             await Reject(recipe with{Sha256=new string('0',64)});
             await Reject(recipe with{PartitionSha256=new string('0',64)});
             await Reject(recipe with{MaxInputBytes=1});

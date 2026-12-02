@@ -21,11 +21,14 @@ internal static class PerformanceChecks
         byte[] sparse=encoded.ToArray();
         byte[] digest=SHA256.HashData(raw);
         var measurements=new List<Measurement>();
-        void Verify(byte[] data)
+        void Verify(ReadOnlyMemory<byte> data)
         {
-            if(!SHA256.HashData(data).AsSpan().SequenceEqual(digest))throw new Exception("Benchmark data mismatch.");
+            if(!SHA256.HashData(data.Span).AsSpan().SequenceEqual(digest))throw new Exception("Benchmark data mismatch.");
         }
-        void Measure(string name,long bytes,Func<byte[]> work,Action<byte[]> validate)
+        static ReadOnlyMemory<byte> Written(MemoryStream output)
+            =>output.TryGetBuffer(out var buffer)?buffer.AsMemory(0,checked((int)output.Length)):
+                throw new InvalidOperationException("Benchmark buffer unavailable.");
+        void Measure(string name,long bytes,Func<ReadOnlyMemory<byte>> work,Action<ReadOnlyMemory<byte>> validate)
         {
             validate(work()); // warmup and independent verification outside the timing
             var times=new double[iterations];
@@ -34,7 +37,7 @@ internal static class PerformanceChecks
             {
                 long before=GC.GetTotalAllocatedBytes(true);
                 long started=Stopwatch.GetTimestamp();
-                byte[] result=work();
+                ReadOnlyMemory<byte> result=work();
                 times[i]=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 allocated[i]=GC.GetTotalAllocatedBytes(true)-before;
                 validate(result);
@@ -43,28 +46,28 @@ internal static class PerformanceChecks
             double ms=Math.Max(times[iterations/2],0.000001);
             measurements.Add(new(name,iterations,bytes,ms,bytes/(1024d*1024)/(ms/1000),allocated[iterations/2]));
         }
-        Measure("lz4-encode",size,()=>Lz4BlockEncoder.Encode(raw),x=>Verify(Lz4BlockDecoder.Decode(x,size)));
+        Measure("lz4-encode",size,()=>Lz4BlockEncoder.Encode(raw),x=>Verify(Lz4BlockDecoder.Decode(x.Span,size)));
         Measure("lz4-decode",size,()=>Lz4BlockDecoder.Decode(packed,size),Verify);
         Measure("sparse-encode",size,()=>{
             using var input=new MemoryStream(raw,false);
             using var output=new MemoryStream();
             SparseConverter.Encode(input,output);
-            return output.ToArray();
+            return Written(output);
         },x=>{
-            using var input=new MemoryStream(x,false);
+            using var input=new MemoryStream(x.ToArray(),false);
             using var output=new MemoryStream();
             SparseConverter.Expand(input,output,size);
-            Verify(output.ToArray());
+            Verify(Written(output));
         });
         Measure("sparse-expand",size,()=>{
             using var input=new MemoryStream(sparse,false);
             using var output=new MemoryStream();
             SparseConverter.Expand(input,output,size);
-            return output.ToArray();
+            return Written(output);
         },Verify);
         byte[] crcExpected=BitConverter.GetBytes(Ext4Checksums.Update(uint.MaxValue,raw));
         Measure("ext4-crc32c",size,()=>BitConverter.GetBytes(Ext4Checksums.Update(uint.MaxValue,raw)),
-            value=>{if(!value.SequenceEqual(crcExpected))throw new Exception("CRC32C benchmark mismatch.");});
+            value=>{if(!value.Span.SequenceEqual(crcExpected))throw new Exception("CRC32C benchmark mismatch.");});
         Measure("sparse-virtual-read",size,()=>{
             using var input=new MemoryStream(sparse,false);
             using var view=SparseImageStream.Open(input,size);
@@ -75,8 +78,22 @@ internal static class PerformanceChecks
             using var input=new MemoryStream(payload,false);
             using var output=new MemoryStream();
             PayloadReader.Extract(input,output,"system",size);
-            return output.ToArray();
+            return Written(output);
         },Verify);
+        // A separate workload exposes the fast path for long runs of identical words.
+        byte[] zeros=new byte[size];byte[] zeroDigest=SHA256.HashData(zeros);
+        Measure("sparse-fill-encode",size,()=>{
+            using var input=new MemoryStream(zeros,false);
+            using var output=new MemoryStream();
+            SparseConverter.Encode(input,output);
+            return Written(output);
+        },data=>{
+            using var input=new MemoryStream(data.ToArray(),false);
+            using var output=new MemoryStream();
+            SparseConverter.Expand(input,output,size);
+            if(!SHA256.HashData(Written(output).Span).SequenceEqual(zeroDigest))
+                throw new Exception("Sparse fill benchmark mismatch.");
+        });
         var fixtureDirectory=Directory.CreateTempSubdirectory("romforge-benchmark-");
         try
         {
@@ -92,11 +109,11 @@ internal static class PerformanceChecks
                     using var output=new MemoryStream(expected.Length*repetitions);
                     for(int i=0;i<repetitions;i++)
                         reader.CopyFile(reader.Find("/repeat")??throw new InvalidDataException("Missing benchmark file"),output,expected.Length);
-                    return output.ToArray();
+                    return Written(output);
                 },data=>{
                     if(data.Length!=expected.Length*repetitions)throw new Exception("Filesystem benchmark length mismatch.");
                     for(int i=0;i<repetitions;i++)
-                        if(!data.AsSpan(i*expected.Length,expected.Length).SequenceEqual(expected))
+                        if(!data.Span.Slice(i*expected.Length,expected.Length).SequenceEqual(expected))
                             throw new Exception("Filesystem benchmark data mismatch.");
                 });
             }
@@ -106,7 +123,7 @@ internal static class PerformanceChecks
         process.Refresh();
         var report=new
         {
-            schemaVersion=2, timestampUtc=DateTimeOffset.UtcNow,
+            schemaVersion=3, timestampUtc=DateTimeOffset.UtcNow,
             commit=Environment.GetEnvironmentVariable("GITHUB_SHA"),
             os=RuntimeInformation.OSDescription,architecture=RuntimeInformation.ProcessArchitecture.ToString(),
             runtime=RuntimeInformation.FrameworkDescription,processorCount=Environment.ProcessorCount,
