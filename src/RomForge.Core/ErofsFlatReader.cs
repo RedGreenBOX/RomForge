@@ -16,6 +16,10 @@ public sealed partial class ErofsFlatReader
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
     public ulong RootNid=>info.RootNid!.Value;
     private readonly MetadataCache<ulong,ErofsInode>? inodeCache;
+    // At most sixteen complete, validated compressed files of 256 KiB each.
+    // Only stable-image readers that explicitly enable caching use this cache.
+    private const int MaxCachedCompressedBytes=256*1024;
+    private readonly MetadataCache<ulong,byte[]>? compressedCache;
     public ErofsFlatReader(Stream image,bool cacheMetadata=false):this(image,FileSystemInspector.Read(image),cacheMetadata){}
     internal ErofsFlatReader(Stream image,FileSystemInfo inspected,bool cacheMetadata)
     {
@@ -26,7 +30,7 @@ public sealed partial class ErofsFlatReader
         Span<byte> sb=stackalloc byte[128];ReadAt(image,1024,sb,info.FileSystemBytes);
         if(sb[90]!=0)throw new NotSupportedException("Separate directory block size is unsupported.");
         directoryBlock=info.BlockSize;
-        if(cacheMetadata)inodeCache=new(4096);
+        if(cacheMetadata){inodeCache=new(4096);compressedCache=new(16);}
     }
     public ErofsInode ReadInode(ulong nid)
     {
@@ -53,7 +57,23 @@ public sealed partial class ErofsFlatReader
         if(inode.Size>(ulong)maxBytes)throw new InvalidDataException("File output limit exceeded.");
         if(inode.DataLayout is 1 or 3)
         {
-            CopyLegacyCompressed(inode,output,token);
+            if(compressedCache==null||inode.Size>MaxCachedCompressedBytes)
+            {
+                CopyLegacyCompressed(inode,output,token);
+                return;
+            }
+            if(!compressedCache.TryGet(nid,out var bytes))
+            {
+                bytes=new byte[(int)inode.Size];
+                using var buffer=new MemoryStream(bytes,true);
+                CopyLegacyCompressed(inode,buffer,token);
+                if(buffer.Position!=bytes.Length)throw new InvalidDataException("Compressed file size mismatch.");
+                token.ThrowIfCancellationRequested();
+                compressedCache.Add(nid,bytes);
+            }
+            token.ThrowIfCancellationRequested();
+            output.Write(bytes);
+            token.ThrowIfCancellationRequested();
             return;
         }
         if(inode.DataLayout is not (0 or 2))throw new NotSupportedException("Unsupported data layout.");

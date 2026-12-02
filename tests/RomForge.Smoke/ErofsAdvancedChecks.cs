@@ -31,6 +31,32 @@ internal static class ErofsAdvancedChecks
         using var data=new MemoryStream();fs.CopyRegularFile(0,data,14);
         Check(data.ToArray().SequenceEqual("aaaaaaaaabcdef"u8.ToArray()));
         Reject<InvalidDataException>(()=>fs.CopyRegularFile(0,new MemoryStream(),13));
+        using(var counted=new CountingImageStream((byte[])img.Clone()))
+        {
+            var cached=new ErofsFlatReader(counted,true);
+            using var first=new MemoryStream();cached.CopyRegularFile(0,first,14);
+            int reads=counted.ReadCalls;
+            using var second=new MemoryStream();cached.CopyRegularFile(0,second,14);
+            Check(first.ToArray().SequenceEqual(second.ToArray())&&counted.ReadCalls==reads);
+            Reject<InvalidDataException>(()=>cached.CopyRegularFile(0,new MemoryStream(),13));
+            Reject<OperationCanceledException>(()=>cached.CopyRegularFile(0,new MemoryStream(),14,new CancellationToken(true)));
+        }
+        using(var counted=new CountingImageStream((byte[])img.Clone()))
+        {
+            var uncached=new ErofsFlatReader(counted,false);
+            uncached.CopyRegularFile(0,Stream.Null,14);int reads=counted.ReadCalls;
+            uncached.CopyRegularFile(0,Stream.Null,14);
+            Check(counted.ReadCalls>reads);
+        }
+        var corrupt=(byte[])img.Clone();Array.Clear(corrupt,3*4096,4096);
+        using(var counted=new CountingImageStream(corrupt))
+        {
+            var cached=new ErofsFlatReader(counted,true);
+            Reject<InvalidDataException>(()=>cached.CopyRegularFile(0,Stream.Null,14));
+            int reads=counted.ReadCalls;
+            Reject<InvalidDataException>(()=>cached.CopyRegularFile(0,Stream.Null,14));
+            Check(counted.ReadCalls>reads);
+        }
         W16(img,map+4,2);Reject<NotSupportedException>(()=>fs.ReadLegacyClusters(0));W16(img,map+4,0);
         W16(img,index+2,1);Reject<InvalidDataException>(()=>fs.ReadLegacyClusters(0));W16(img,index+2,0);
         W32(img,index+4,6);Reject<InvalidDataException>(()=>fs.ReadLegacyClusters(0));W32(img,index+4,3);

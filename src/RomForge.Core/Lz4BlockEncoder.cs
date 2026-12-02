@@ -10,10 +10,14 @@ public static class Lz4BlockEncoder
         if(input.Length>8*1024*1024)throw new InvalidDataException("LZ4 input exceeds block limit.");
         token.ThrowIfCancellationRequested();
         int[] positions=ArrayPool<int>.Shared.Rent(65536);
+        byte[]? rented=null;
         try
         {
         positions.AsSpan(0,65536).Fill(-1);
-        using var output=new MemoryStream();
+        int literalSize=1+input.Length+(input.Length>=15?(input.Length-15)/255+1:0);
+        rented=ArrayPool<byte>.Shared.Rent(literalSize);
+        Span<byte> output=rented.AsSpan(0,literalSize);
+        int written=0;
         int anchor=0,pos=0,nextCancellationCheck=0;
         while(pos<=input.Length-12)
         {
@@ -32,7 +36,8 @@ public static class Lz4BlockEncoder
                 if(same!=count)break;
             }
             int literal=pos-anchor;
-            Emit(output,input.Slice(anchor,literal),pos-prior,match);
+            if(!Emit(output,ref written,input.Slice(anchor,literal),pos-prior,match))
+                return LiteralOnly(input,output);
             int end=pos+match;
             // Fill only a few recent positions; avoid rescanning long matches.
             for(int p=Math.Max(pos+1,end-3);p<end&&p<=input.Length-4;p++)
@@ -40,40 +45,40 @@ public static class Lz4BlockEncoder
             anchor=pos=end;
         }
         token.ThrowIfCancellationRequested();
-        Emit(output,input[anchor..],0,0);
-        // A literal-only block is always a valid fallback for incompressible data.
-        int literalSize=1+input.Length+(input.Length>=15?(input.Length-15)/255+1:0);
-        if(output.Length>literalSize)
+        if(!Emit(output,ref written,input[anchor..],0,0))return LiteralOnly(input,output);
+        return output[..written].ToArray();
+        }
+        finally
         {
-            output.SetLength(0);output.Position=0;
-            Emit(output,input,0,0);
+            if(rented!=null)ArrayPool<byte>.Shared.Return(rented);
+            ArrayPool<int>.Shared.Return(positions);
         }
-        return output.ToArray();
-        }
-        finally{ArrayPool<int>.Shared.Return(positions);}
     }
     private static int Hash(ReadOnlySpan<byte> b)=>(int)(unchecked(BinaryPrimitives.ReadUInt32LittleEndian(b)*2654435761u)>>16);
-    private static void Emit(Stream output,ReadOnlySpan<byte> literal,int distance,int match)
+    private static byte[] LiteralOnly(ReadOnlySpan<byte> input,Span<byte> output)
+    {
+        int written=0;
+        if(!Emit(output,ref written,input,0,0))throw new InvalidOperationException("Literal output bound miscalculated.");
+        return output[..written].ToArray();
+    }
+    private static int ExtraLength(int n)=>n>=15?(n-15)/255+1:0;
+    private static bool Emit(Span<byte> output,ref int pos,ReadOnlySpan<byte> literal,int distance,int match)
     {
         int m=distance==0?0:match-4;
-        output.WriteByte((byte)((Math.Min(literal.Length,15)<<4)|Math.Min(m,15)));
-        if(literal.Length>=15)Length(output,literal.Length-15);
-        output.Write(literal);
-        if(distance==0)return;
-        Span<byte> offset=stackalloc byte[2];
-        BinaryPrimitives.WriteUInt16LittleEndian(offset,(ushort)distance);output.Write(offset);
-        if(m>=15)Length(output,m-15);
+        int required=1+ExtraLength(literal.Length)+literal.Length+(distance==0?0:2+ExtraLength(m));
+        if(required>output.Length-pos)return false;
+        output[pos++]=(byte)((Math.Min(literal.Length,15)<<4)|Math.Min(m,15));
+        if(literal.Length>=15)Length(output,ref pos,literal.Length-15);
+        literal.CopyTo(output[pos..]);pos+=literal.Length;
+        if(distance==0)return true;
+        BinaryPrimitives.WriteUInt16LittleEndian(output[pos..],(ushort)distance);pos+=2;
+        if(m>=15)Length(output,ref pos,m-15);
+        return true;
     }
-    private static void Length(Stream output,int n)
+    private static void Length(Span<byte> output,ref int pos,int n)
     {
-        if(n<255){output.WriteByte((byte)n);return;}
-        Span<byte> repeat=stackalloc byte[128];repeat.Fill(255);
         int full=n/255;
-        while(full>0)
-        {
-            int count=Math.Min(repeat.Length,full);
-            output.Write(repeat[..count]);full-=count;
-        }
-        output.WriteByte((byte)(n%255));
+        output.Slice(pos,full).Fill(255);pos+=full;
+        output[pos++]=(byte)(n%255);
     }
 }

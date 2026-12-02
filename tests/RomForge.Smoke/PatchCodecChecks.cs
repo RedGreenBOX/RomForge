@@ -89,6 +89,14 @@ internal static class PatchCodecChecks
         var fs=new Ext4Reader(new MemoryStream(ext));
         Check(fs.ReadAllXattrs(2).Single().ValueBase64=="dGVzdA==");
         W16(ext,entry+2,32);Reject<InvalidDataException>(()=>fs.ReadAllXattrs(2));
-        Console.WriteLine("59 patch, codec and external xattr checks passed");
+        // Bound fallback output and exercise maximum supported input.
+        byte[] maximum=new byte[8*1024*1024];
+        new Random(792).NextBytes(maximum);
+        byte[] maximumPacked=Lz4BlockEncoder.Encode(maximum);
+        Check(maximumPacked.Length<=1+maximum.Length+(maximum.Length-15)/255+1);
+        Check(Lz4BlockDecoder.Decode(maximumPacked,maximum.Length).SequenceEqual(maximum));
+        Check(maximumPacked.SequenceEqual(Lz4BlockEncoder.Encode(maximum)));
+        Reject<InvalidDataException>(()=>Lz4BlockDecoder.Decode([0],1));
+        Console.WriteLine("63 patch, codec and external xattr checks passed");
     }
 }

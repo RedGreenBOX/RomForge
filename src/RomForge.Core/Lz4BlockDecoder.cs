@@ -9,8 +9,10 @@ public static class Lz4BlockDecoder
     {
         if(decodedBytes<0||maxDecodedBytes<0||decodedBytes>maxDecodedBytes)
             throw new InvalidDataException("LZ4 output limit exceeded.");
-        byte[] result=DecodeBounded(input,decodedBytes,token);
-        if(result.Length!=decodedBytes)throw new InvalidDataException("LZ4 decoded length mismatch.");
+        if(decodedBytes>16*1024*1024)throw new InvalidDataException("Invalid LZ4 output bound.");
+        token.ThrowIfCancellationRequested();
+        byte[] result=new byte[decodedBytes];
+        if(DecodeInto(input,result,token)!=decodedBytes)throw new InvalidDataException("LZ4 decoded length mismatch.");
         return result;
     }
     public static byte[] DecodeBounded(ReadOnlySpan<byte> input,int maxDecodedBytes,CancellationToken token=default)
