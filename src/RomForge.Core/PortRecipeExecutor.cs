@@ -49,11 +49,7 @@ public static class PortRecipeExecutor
             if(!image.Sha256.Equals(SuperBuildRecipe.Digest(s.Sha256),StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Selection SHA-256 differs from fresh inventory.");
             if(image.Bytes<=0||image.Bytes>recipe.MaxBytes-total)throw new InvalidDataException("Port workspace size limit exceeded.");
-            bool boot=s.Partition.Equals("boot",StringComparison.OrdinalIgnoreCase)||s.Partition.Equals("init_boot",StringComparison.OrdinalIgnoreCase);
-            bool vendorBoot=s.Partition.Equals("vendor_boot",StringComparison.OrdinalIgnoreCase);
-            bool dtbo=s.Partition.Equals("dtbo",StringComparison.OrdinalIgnoreCase);
-            if(boot?image.Kind!=ImageKind.Boot:vendorBoot?image.Kind!=ImageKind.VendorBoot:
-                !dtbo&&image.Kind is not (ImageKind.Ext4 or ImageKind.Erofs or ImageKind.Sparse))
+            if(!PortPlanner.SupportsReviewFormat(s.Partition,image.Kind))
                 throw new InvalidDataException("Unexpected partition format: "+s.Partition);
             var dir=analysis.Sources.Single(x=>x.Role==s.Role).Directory;
             if(!sourcePaths.TryGetValue(dir,out var paths))

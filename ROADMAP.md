@@ -69,3 +69,5 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 - [x] Simplify advanced desktop pages: searchable operation catalog, automatic image opening, optional external tools, grouped Super options and clearer navigation (Windows UI verification pending).
 
 - [x] Extend vendor-neutral identity resolution, Android version parsing, sparse system metadata and single-device raw/sparse Super source import. Reject ambiguous slots and conflicting identity evidence; add synthetic regression fixtures (CI pending).
+
+- [x] Align automatic partition eligibility with executor format checks and register a full generic project analysis/save/prepare/hash verification regression test. Execution pending CI.

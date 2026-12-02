@@ -73,7 +73,7 @@ static Func<Task> Sync(Action action)=>()=>{action();return Task.CompletedTask;}
     ("payload",Sync(PayloadExtractionChecks.Run)),("archive",RomArchiveChecks.Run),
     ("filesystem",Sync(FileSystemChecks.Run)),("boot-ext",Sync(BootExtChecks.Run)),
     ("fstab",Sync(FstabChecks.Run)),("compatibility",Sync(CompatibilityChecks.Run)),
-    ("port",PortChecks.Run),("virtual-image",Sync(VirtualImageChecks.Run)),
+    ("port",PortChecks.Run),("universal-project",UniversalProjectChecks.Run),("virtual-image",Sync(VirtualImageChecks.Run)),
     ("patch-codec",Sync(PatchCodecChecks.Run)),("erofs",Sync(ErofsAdvancedChecks.Run)),
     ("avb-budget",Sync(AvbBudgetChecks.Run)),("fixed-super",FixedSuperChecks.Run),
     ("native-writers",Sync(NativeWriterChecks.Run)),("super-desktop",SuperDesktopChecks.Run),("recipe-editor",Sync(RecipeEditorChecks.Run)),("operation-adapters",OperationAdapterChecks.Run),("sparse-virtual",SparseVirtualChecks.Run),("report-output",ReportOutputChecks.Run),("binary-transfer",BinaryTransferChecks.Run),("malformed-input",Sync(MalformedInputChecks.Run)),("filesystem-mutations",Sync(FileSystemMutationChecks.Run)),("container-mutations",Sync(ContainerMutationChecks.Run)),("tool-limits",ToolLimitChecks.Run),("real-image-harness",RealImageChecks.Smoke),("ui-operation",UiOperationChecks.Run)

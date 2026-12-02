@@ -233,7 +233,7 @@ public sealed partial class ProjectWindow : UserControl
                 string manufacturer=AndroidSourceIdentity.Value(detected,"ro.product.manufacturer")??"";
                 string identity=string.Join(" ",new[]{manufacturer,model}.Where(x=>x.Length!=0));
                 AnalysisSummary.Text=(identity.Length>0?identity+"\n":"")+$"Устройство: {result.Analysis.Profile.Codename} · {result.Analysis.Profile.Abi}\nAndroid: {result.Analysis.Profile.BaseAndroid} → {result.Analysis.Profile.DonorAndroid}. Разделов: {rows.Length}. "+
-                    (ProjectPlanner.CanPrepare(result)?"Допустимые разделы выбраны автоматически. При необходимости измените выбор.":"Необходимо устранить ошибки идентификации источников.")+firmwareSummary;
+                    (ProjectPlanner.CanPrepare(result)?"Допустимые разделы выбраны автоматически. При необходимости измените выбор.":"Необходимо устранить ошибки источников или форматов обязательных разделов.")+firmwareSummary;
                 Issues.Text=string.Join("\n",result.Analysis.Issues.Select(i=>$"{i.Code}: {i.Message}").Concat(
                     result.Analysis.Candidates.Where(c=>!ProjectPlanner.Eligible(c)).Select(c=>$"{c.Partition} [{c.Role}/{c.Status}]: {c.Reason}")));
                 ShowStep(2);Status.Text="Анализ завершён";

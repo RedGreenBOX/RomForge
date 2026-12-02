@@ -25,6 +25,15 @@ public static class PortPlanner
             "stock"=>Firmware.Contains(partition,StringComparer.OrdinalIgnoreCase),
             _=>false
         });
+    internal static bool SupportsReviewFormat(string partition,ImageKind kind)
+    {
+        if(partition.Equals("boot",StringComparison.OrdinalIgnoreCase)||partition.Equals("init_boot",StringComparison.OrdinalIgnoreCase))
+            return kind==ImageKind.Boot;
+        if(partition.Equals("vendor_boot",StringComparison.OrdinalIgnoreCase))return kind==ImageKind.VendorBoot;
+        // DTBO has its own table parser; the generic image probe has no DTBO kind.
+        if(partition.Equals("dtbo",StringComparison.OrdinalIgnoreCase))return kind==ImageKind.Unknown;
+        return kind is ImageKind.Ext4 or ImageKind.Erofs or ImageKind.Sparse;
+    }
     public static async Task<PortAnalysis> AnalyzeAsync(PortProfile profile,string baseDir,string donorDir,string stockDir,CancellationToken token=default,PortAdapterPolicy? adapter=null)
         => Analyze(profile,await ReadSources(baseDir,donorDir,stockDir,token),token,adapter);
 
@@ -141,11 +150,13 @@ public static class PortPlanner
                 Issue("missing-partition",name+" missing from required "+role+" source.");
                 candidates.Add(new(name,role,"missing","No fallback to another source.",null));
             }
+            else if(role!="stock"&&!SupportsReviewFormat(name,selected.Kind))
+                candidates.Add(new(name,role,"unsupported-format","Image format is not supported for this partition.",selected));
             else candidates.Add(new(name,role,"review",role=="stock"?"Firmware requires independent target, region and rollback verification.":"Candidate only; format and compatibility checks required.",selected));
         }
         foreach(var required in new[]{("boot","base"),("vendor","base"),("system","donor")})
-            if(!candidates.Any(c=>c.Partition.Equals(required.Item1,StringComparison.OrdinalIgnoreCase)&&c.Role==required.Item2&&c.Image!=null))
-                Issue("required-image","Required candidate missing: "+required.Item2+"/"+required.Item1);
+            if(!candidates.Any(c=>c.Partition.Equals(required.Item1,StringComparison.OrdinalIgnoreCase)&&c.Role==required.Item2&&c.Status=="review"&&c.Image!=null))
+                Issue("required-image","Required candidate missing or unsupported: "+required.Item2+"/"+required.Item1);
         return new("ANALYSIS_ONLY",false,profile,sources,candidates.OrderBy(x=>x.Partition,StringComparer.Ordinal).ToArray(),issues.AsReadOnly());
     }
 

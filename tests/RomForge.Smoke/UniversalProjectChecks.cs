@@ -1,0 +1,63 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using RomForge.Core;
+
+internal static class UniversalProjectChecks
+{
+    private static void Check(bool ok,string message)
+    {if(!ok)throw new Exception(message);}
+    private static async Task Reject(Func<Task> action)
+    {
+        try{await action();}
+        catch(InvalidDataException){return;}
+        throw new Exception("Invalid project was accepted.");
+    }
+    public static async Task Run()
+    {
+        var root=Directory.CreateTempSubdirectory("romforge-universal-");
+        try
+        {
+            string Dir(string role)=>Directory.CreateDirectory(Path.Combine(root.FullName,role)).FullName;
+            string b=Dir("base"),d=Dir("donor"),s=Dir("stock");
+            string output=Path.Combine(root.FullName,"review");
+            void Prop(string dir,string device,int version)=>File.WriteAllText(Path.Combine(dir,"build.prop"),
+                $"ro.product.system.device={device}\nro.system.product.cpu.abi=arm64-v8a\nro.system.build.version.release={version}\n");
+            Prop(b,"test_device",15);Prop(d,"different_device",16);Prop(s,"test_device",15);
+            byte[] boot=new byte[12288];"ANDROID!"u8.CopyTo(boot);
+            void U32(int offset,uint value)=>BinaryPrimitives.WriteUInt32LittleEndian(boot.AsSpan(offset),value);
+            U32(8,3);U32(12,4);U32(20,1584);U32(40,4);
+            "abc"u8.CopyTo(boot.AsSpan(4096));
+            File.WriteAllBytes(Path.Combine(b,"boot.img"),boot);
+            byte[] fs=VirtualImageChecks.Erofs((byte)'b');
+            File.WriteAllBytes(Path.Combine(b,"vendor.img"),fs);
+            File.WriteAllBytes(Path.Combine(d,"system.img"),fs);
+            File.WriteAllBytes(Path.Combine(s,"system.img"),fs);
+            File.WriteAllBytes(Path.Combine(d,"product.img"),boot);
+            var project=new PortProject(1,"Universal","","",b,d,s,output,1024*1024);
+            var snapshot=await ProjectPlanner.AnalyzeAsync(project);
+            Check(ProjectPlanner.CanPrepare(snapshot),"Valid generic project was blocked.");
+            string[] selected=snapshot.Analysis.Candidates.Where(ProjectPlanner.Eligible).Select(c=>c.Partition).ToArray();
+            Check(selected.Length==3&&!selected.Contains("product"),"Unsupported optional image selected automatically.");
+            Check(snapshot.Analysis.Profile.Codename=="test_device"&&snapshot.Analysis.Profile.DonorAndroid==16,
+                "Automatic identity mismatch.");
+            string saved=Path.Combine(root.FullName,"project.json");
+            project.SaveNew(saved);Check(PortProject.ReadFile(saved)==PortProject.Validate(project),"Project roundtrip mismatch.");
+            var result=await ProjectPlanner.ExecuteAsync(snapshot,selected);
+            Check(!result.FlashEnabled&&result.Status=="REVIEW_WORKSPACE"&&result.Partitions.Count==3,"Review execution mismatch.");
+            foreach(var p in result.Partitions)
+                Check(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(output,p.File))))==p.Sha256,"Staged hash mismatch.");
+            Check(File.Exists(Path.Combine(output,"port-manifest.json")),"Review manifest missing.");
+            File.WriteAllBytes(Path.Combine(d,"system.img"),boot);
+            var broken=await ProjectPlanner.AnalyzeAsync(project with{OutputDirectory=Path.Combine(root.FullName,"broken")});
+            Check(!ProjectPlanner.CanPrepare(broken)&&broken.Analysis.Issues.Any(x=>x.Code=="required-image"),"Invalid mandatory image not blocked.");
+            await Reject(()=>ProjectPlanner.ExecuteAsync(broken,selected));
+            Check(!Directory.Exists(broken.Project.OutputDirectory),"Invalid project published output.");
+            File.WriteAllBytes(Path.Combine(d,"system.img"),fs);
+            var changed=await ProjectPlanner.AnalyzeAsync(project with{OutputDirectory=Path.Combine(root.FullName,"changed")});
+            byte[] altered=(byte[])fs.Clone();altered[^1]^=1;File.WriteAllBytes(Path.Combine(d,"system.img"),altered);
+            await Reject(()=>ProjectPlanner.ExecuteAsync(changed,selected));
+            Check(!Directory.Exists(changed.Project.OutputDirectory),"Changed source published output.");
+        }
+        finally{root.Delete(true);}
+    }
+}

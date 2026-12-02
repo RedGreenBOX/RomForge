@@ -57,7 +57,7 @@ public static class ProjectPlanner
     }
     public static bool CanPrepare(ProjectAnalysis a)=>!a.Analysis.Issues.Any(x=>IdentityBlockers.Contains(x.Code,StringComparer.Ordinal));
     public static bool Eligible(PortCandidate candidate)=>candidate.Status=="review"&&
-        candidate.Role is "base" or "donor"&&candidate.Image!=null;
+        candidate.Role is "base" or "donor"&&candidate.Image!=null&&PortPlanner.SupportsReviewFormat(candidate.Partition,candidate.Image.Kind);
     public static PortExecutionRecipe CreateRecipe(ProjectAnalysis snapshot,IEnumerable<string> selected)
     {
         if(!CanPrepare(snapshot))throw new InvalidDataException("Resolve source identity blockers before preparing a recipe.");
