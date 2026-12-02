@@ -73,12 +73,17 @@ public static class XiaomiFirmwareCatalog
     public static async Task<XiaomiFirmwareSearch> SearchAsync(string codename,string region,int androidMajor,
         string? requiredVersion=null,CancellationToken token=default)
     {
-        token.ThrowIfCancellationRequested();
-        string device=Device(codename);
-        _=Select(device,region,androidMajor,requiredVersion,[]);
         using var handler=new HttpClientHandler{AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.All};
         using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(30)};
         http.DefaultRequestHeaders.UserAgent.ParseAdd("RomForge/1.0");
+        return await SearchWithClientAsync(http,codename,region,androidMajor,requiredVersion,token).ConfigureAwait(false);
+    }
+    internal static async Task<XiaomiFirmwareSearch> SearchWithClientAsync(HttpClient http,string codename,string region,int androidMajor,
+        string? requiredVersion,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string device=Device(codename);
+        _=Select(device,region,androidMajor,requiredVersion,[]);
         var latest=Parse(device,await ReadPageAsync(http,new Uri("https://"+Host+"/firmware/"+device+"/"),token).ConfigureAwait(false));
         var all=latest;
         bool archiveRead=false;

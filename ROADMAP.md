@@ -52,3 +52,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add HTTP Range resume and per-package locking with strict range validation and final full checksum checks (offline tests added, CI pending).
 - [ ] Validate actual delivery, resume and device-specific FW/rollback/signature compatibility end-to-end.
+
+- [x] Add deterministic end-to-end firmware HTTP simulations and confirmed regional stock codename handling (new CI pending); current onyx catalog and detail pages inspected.
+- [ ] Obtain real ZIP delivery evidence and independent OEM provenance, hardware SKU and anti-rollback validation before any flash approval.

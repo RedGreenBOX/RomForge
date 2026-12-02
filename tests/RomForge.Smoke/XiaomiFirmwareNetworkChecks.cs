@@ -1,0 +1,98 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using RomForge.Core;
+
+internal static class XiaomiFirmwareNetworkChecks
+{
+    private const string Version="OS3.0.304.0.WOLMIXM";
+    private const string Device="onyx";
+    private sealed class Server(byte[] zip,string md5,string scenario):HttpMessageHandler
+    {
+        public int Transfers,Redirects;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var uri=request.RequestUri!;
+            HttpResponseMessage response;
+            if(uri.Host=="xmfirmwareupdater.com"&&uri.AbsolutePath is "/firmware/onyx/" or "/archive/firmware/onyx/")
+                response=new(HttpStatusCode.OK){Content=new StringContent("<a href='/firmware/onyx/stable/"+Version+"/'>Release</a>")};
+            else if(uri.Host=="xmfirmwareupdater.com"&&uri.AbsolutePath=="/firmware/onyx/stable/"+Version+"/")
+                response=new(HttpStatusCode.OK){Content=new StringContent("<a href='/go/test/'>Download</a> MD5 "+md5)};
+            else if(uri.Host=="xmfirmwareupdater.com"&&uri.AbsolutePath=="/go/test/")
+            {
+                Redirects++;
+                response=new(HttpStatusCode.Found);
+                response.Headers.Location=new(scenario=="foreign"?"https://example.invalid/fw.zip":"https://xmfwdl.com/test.zip");
+            }
+            else if(uri.Host=="xmfwdl.com")
+            {
+                Transfers++;
+                long start=request.Headers.Range?.Ranges.Single().From??0;
+                if(scenario=="html")
+                    response=new(HttpStatusCode.OK){Content=new StringContent("<html>landing</html>",System.Text.Encoding.UTF8,"text/html")};
+                else if(scenario=="416"&&start>0)
+                    response=new(HttpStatusCode.RequestedRangeNotSatisfiable);
+                else if(start>0&&scenario!="restart")
+                {
+                    int offset=checked((int)start);
+                    response=new(HttpStatusCode.PartialContent){Content=new ByteArrayContent(zip[offset..])};
+                    response.Content.Headers.ContentRange=new ContentRangeHeaderValue(scenario=="wrong-range"?start-1:start,zip.Length-1,zip.Length);
+                }
+                else response=new(HttpStatusCode.OK){Content=new ByteArrayContent(scenario=="corrupt"?new byte[zip.Length]:zip)};
+            }
+            else throw new Exception("Unexpected network request: "+uri);
+            return Task.FromResult(response);
+        }
+    }
+
+    public static async Task Run()
+    {
+        byte[] zip;
+        using(var data=new MemoryStream())
+        {
+            using(var archive=new ZipArchive(data,ZipArchiveMode.Create,true))
+            using(var entry=archive.CreateEntry("firmware-update/modem.img").Open())entry.Write(new byte[4096]);
+            zip=data.ToArray();
+        }
+        string md5=Convert.ToHexStringLower(MD5.HashData(zip)),sha=Convert.ToHexStringLower(SHA256.HashData(zip));
+        var root=Directory.CreateTempSubdirectory("romforge-fw-network-");
+        try
+        {
+            foreach(string scenario in new[]{"fresh","resume","restart","416","complete","wrong-range","foreign","html","corrupt"})
+            {
+                string cache=Directory.CreateDirectory(Path.Combine(root.FullName,scenario)).FullName;
+                string path=Path.Combine(cache,Device+"-"+Version+"-"+md5+".zip");
+                if(scenario is "resume" or "restart" or "416" or "wrong-range")
+                    await File.WriteAllBytesAsync(path+".part",zip[..(zip.Length/2)]);
+                else if(scenario=="complete")await File.WriteAllBytesAsync(path+".part",zip);
+                using var server=new Server(zip,md5,scenario);
+                using var client=new HttpClient(server);
+                async Task<XiaomiFirmwareDownload> Download()=>await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",16,Version,cache,sha,default);
+                if(scenario is "wrong-range" or "foreign" or "html" or "corrupt")
+                {
+                    try{await Download();throw new Exception("Invalid delivery accepted: "+scenario);}
+                    catch(InvalidDataException){}
+                    if(File.Exists(path))throw new Exception("Invalid firmware published.");
+                    if(scenario=="foreign"&&server.Transfers!=0)throw new Exception("Untrusted redirect followed.");
+                    continue;
+                }
+                var result=await Download();
+                if(result.CacheHit||result.FlashApproved||!result.TrustedSha256Matched||!File.ReadAllBytes(path).SequenceEqual(zip)||File.Exists(path+".part"))
+                    throw new Exception("Firmware transfer mismatch: "+scenario);
+                int expected=scenario=="complete"?0:scenario=="416"?2:1;
+                if(server.Transfers!=expected)throw new Exception("Unexpected transfer count: "+scenario);
+                var cached=await Download();
+                if(!cached.CacheHit||server.Transfers!=expected)throw new Exception("Cache triggered a binary transfer.");
+                if(scenario=="fresh")
+                {
+                    var bundle=new XiaomiFirmwareBundle(new(Device,"MI",16,Version),cached);
+                    var staged=await XiaomiFirmwareArchive.StageAsync(bundle,Path.Combine(cache,"staged"),4096);
+                    if(staged.Files.Count!=1||staged.Bytes!=4096||staged.FlashApproved)throw new Exception("Downloaded firmware staging failed.");
+                }
+            }
+        }
+        finally{root.Delete(true);}
+    }
+}

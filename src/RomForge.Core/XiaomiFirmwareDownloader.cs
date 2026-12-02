@@ -23,15 +23,20 @@ public static class XiaomiFirmwareDownloader
     public static async Task<XiaomiFirmwareDownload> DownloadAsync(string codename,string region,int android,string version,
         string cacheDirectory,string? trustedSha256=null,CancellationToken token=default)
     {
+        using var handler=new HttpClientHandler{AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.None};
+        using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(45)};
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("RomForge/1.0");
+        return await DownloadWithClientAsync(http,codename,region,android,version,cacheDirectory,trustedSha256,token).ConfigureAwait(false);
+    }
+    internal static async Task<XiaomiFirmwareDownload> DownloadWithClientAsync(HttpClient http,string codename,string region,int android,string version,
+        string cacheDirectory,string? trustedSha256,CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         if(string.IsNullOrWhiteSpace(version))throw new ArgumentException("Exact firmware version required.");
         string? pin=string.IsNullOrWhiteSpace(trustedSha256)?null:trustedSha256.Trim().ToLowerInvariant();
         if(pin!=null&&(pin.Length!=64||!pin.All(char.IsAsciiHexDigit)))throw new ArgumentException("Invalid trusted SHA-256.");
-        var result=await XiaomiFirmwareCatalog.SearchAsync(codename,region,android,version,token).ConfigureAwait(false);
+        var result=await XiaomiFirmwareCatalog.SearchWithClientAsync(http,codename,region,android,version,token).ConfigureAwait(false);
         var candidate=result.Suggested??throw new InvalidDataException("No unambiguous exact firmware match.");
-        using var handler=new HttpClientHandler{AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.None};
-        using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(45)};
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("RomForge/1.0");
         var delivery=ParseDelivery(await XiaomiFirmwareCatalog.ReadPageAsync(http,candidate.DetailsUrl,token).ConfigureAwait(false));
         string cache=Path.GetFullPath(cacheDirectory);
         Directory.CreateDirectory(cache);

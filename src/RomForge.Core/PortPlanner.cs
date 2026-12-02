@@ -40,7 +40,20 @@ public static class PortPlanner
             if(s.Images.Count==0)Issue("empty-source",s.Role+": no extracted partition images.");
         }
         Check(sources[0],"ro.product.device",profile.Codename);
-        Check(sources[2],"ro.product.device",profile.Codename);
+        // Xiaomi regional codenames are aliases only when the exact stock release confirms the region.
+        if(sources[2].Properties is {} stockProps&&stockProps.Get("ro.product.device") is {} stockDevice&&
+            !stockDevice.Equals(profile.Codename,StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var firmware=XiaomiFirmwareMetadata.Read(stockProps);
+                if(!firmware.Codename.Equals(profile.Codename,StringComparison.Ordinal))
+                    Issue("property-mismatch","stock: firmware codename differs from profile.");
+            }
+            catch(Exception e) when(e is InvalidDataException or ArgumentException)
+            {Issue("property-mismatch","stock: regional device identity not confirmed: "+e.Message);}
+        }
+        else Check(sources[2],"ro.product.device",profile.Codename);
         Check(sources[0],"ro.build.version.release",profile.BaseAndroid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Check(sources[1],"ro.build.version.release",profile.DonorAndroid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach(var s in sources)Check(s,"ro.product.cpu.abi",profile.Abi);
