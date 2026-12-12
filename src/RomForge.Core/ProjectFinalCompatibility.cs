@@ -1,11 +1,12 @@
 namespace RomForge.Core;
 
 public sealed record FinalPartitionEvidence(string Partition,string Role,long ImageBytes,string ImageSha256,
-    long ContentBytes,int Entries,bool TraversalComplete,int IncompleteEntries,bool Rebuilt=true);
+    long ContentBytes,int Entries,bool TraversalComplete,int IncompleteEntries,bool Rebuilt=true,string? Format=null);
 public sealed record ProjectFinalCompatibilityReport(string Status,string SuperSha256,uint Slot,
     IReadOnlyList<FinalPartitionEvidence> Scanned,IReadOnlyList<string> NotScanned,
     CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled,
-    IReadOnlyList<ReferenceBootObservation>? Boot=null,IReadOnlyList<FinalScanOmission>? Omissions=null);
+    IReadOnlyList<ReferenceBootObservation>? Boot=null,IReadOnlyList<FinalScanOmission>? Omissions=null,
+    IReadOnlyList<BootCompatibilityFinding>? BootFindings=null);
 public sealed record FinalScanOmission(string Partition,string Reason);
 
 /// <summary>Static evidence from the actual logical filesystems inside a completed experimental Super.
@@ -84,7 +85,7 @@ public static class ProjectFinalCompatibility
                 string sha=PipelinePaths.Hash(Path.Combine(workspace,"workspace.json"),token);
                 inputs.Add(new(name,role,workspace,sha));
                 evidence.Add(new(name,role,expected.ImageBytes,digest,manifest.ContentBytes,manifest.Entries.Count,
-                    manifest.TraversalComplete,incomplete));
+                    manifest.TraversalComplete,incomplete,true,manifest.Format));
             }
             var omissions=new List<FinalScanOmission>();
             string originalSuper=Path.GetFullPath(plan.SourceSuper);
@@ -141,7 +142,7 @@ public static class ProjectFinalCompatibility
                             0xa000=>e.ContentStatus!="link-recorded",_=>true}));
                     inputs.Add(new(name,role,workspace,PipelinePaths.Hash(Path.Combine(workspace,"workspace.json"),token)));
                     evidence.Add(new(name,role,checked((long)part.SizeBytes),digest,manifest.ContentBytes,
-                        manifest.Entries.Count,manifest.TraversalComplete,incomplete,false));
+                        manifest.Entries.Count,manifest.TraversalComplete,incomplete,false,manifest.Format));
                 }
                 catch(NotSupportedException)
                 {omissions.Add(new(name,"filesystem reader does not support observed features"));}
@@ -160,7 +161,7 @@ public static class ProjectFinalCompatibility
                 omissions.Add(new(name,"reference boot structure only; not included in filesystem compatibility scan"));
             var omitted=omissions.Select(o=>o.Partition).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             return new("STATIC_FINAL_IMAGE_REVIEW",pin,recipe.Slot,evidence.AsReadOnly(),omitted,report,false,false,
-                boot,omissions.AsReadOnly());
+                boot,omissions.AsReadOnly(),BootContentEvidence.Compare(boot,evidence,report,token));
         }
         finally{Directory.Delete(temporary,true);}
     }

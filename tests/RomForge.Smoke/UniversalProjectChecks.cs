@@ -28,6 +28,26 @@ internal static class UniversalProjectChecks
             U32(8,3);U32(12,4);U32(20,1584);U32(40,4);
             "abc"u8.CopyTo(boot.AsSpan(4096));
             File.WriteAllBytes(Path.Combine(b,"boot.img"),boot);
+            // Isolated raw ARM64 kernel and supported ramdisk evidence fixtures.
+            using(var configBytes=new MemoryStream())
+            {
+                using(var gzip=new System.IO.Compression.GZipStream(configBytes,System.IO.Compression.CompressionLevel.Optimal,true))
+                    gzip.Write("CONFIG_EXT4_FS=y\n# CONFIG_EROFS_FS is not set\n"u8);
+                byte[] kernel=new byte[4096];"ARMd"u8.CopyTo(kernel.AsSpan(56));
+                "Linux version 6.6.1-test (builder)"u8.CopyTo(kernel.AsSpan(128));
+                "IKCFG_ST"u8.CopyTo(kernel.AsSpan(512));
+                configBytes.ToArray().CopyTo(kernel,520);
+                "IKCFG_ED"u8.CopyTo(kernel.AsSpan(520+(int)configBytes.Length));
+                var k=BootContentEvidence.ReadKernel(new MemoryStream(kernel),new("kernel",0,kernel.Length));
+                Check(k.Release=="6.6.1-test"&&k.ConfigurationStatus=="observed"&&
+                    k.Options["CONFIG_EXT4_FS"]=="built-in"&&k.Options["CONFIG_EROFS_FS"]=="disabled","Kernel evidence mismatch.");
+            }
+            byte[] ramdisk=CpioArchive.Write([new("fstab.test",1,0x81a4,0,0,1,0,0,0,0,0,false,
+                "system /system ext4 ro logical,first_stage_mount,avb\n"u8.ToArray()),
+                new("init.rc",2,0x81a4,0,0,1,0,0,0,0,0,false,"service test /system/bin/test\n    class core\n"u8.ToArray())],1024*1024);
+            var ram=BootContentEvidence.ReadRamdisk(new MemoryStream(ramdisk),new("ramdisk",0,ramdisk.Length));
+            Check(ram.Status=="observed"&&ram.Entries==2&&ram.InitScripts==1&&ram.Services==1&&
+                ram.Mounts.Single().FirstStage&&ram.Mounts.Single().Verified,"Ramdisk evidence mismatch.");
             byte[] fs=VirtualImageChecks.Erofs((byte)'b');
             File.WriteAllBytes(Path.Combine(b,"vendor.img"),fs);
             File.WriteAllBytes(Path.Combine(d,"system.img"),fs);
@@ -144,7 +164,8 @@ internal static class UniversalProjectChecks
                 var bootEvidence=report.Boot?.Single()??throw new Exception("Missing reference boot evidence.");
                 Check(bootEvidence.Partition=="boot"&&bootEvidence.HeaderVersion==4&&
                     bootEvidence.Sections.Any(s=>s.Name=="kernel"&&s.Sha256==Convert.ToHexStringLower(SHA256.HashData("abc"u8)))&&
-                    bootEvidence.KernelReleaseStatus=="unknown","Boot evidence mismatch.");
+                    bootEvidence.KernelReleaseStatus=="unknown"&&bootEvidence.Ramdisks?.Single().Status=="unavailable","Boot evidence mismatch.");
+                Check(report.BootFindings?.Any(f=>f.Area=="kernel-filesystem"&&f.Status=="unknown")==true,"Unknown kernel support was not reported.");
             }
             Check(!Directory.EnumerateDirectories(builtDir,".final-diagnostics-*").Any(),"Final diagnostics temporary data leaked.");
             string rejectedZip=Path.Combine(output,"rejected.zip");

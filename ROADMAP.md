@@ -95,3 +95,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Extend final review with digest-verified unchanged standard OS partitions and reference boot/DTBO structure, section digests and omission reasons; synthetic coverage added, CI pending.
 - [ ] Establish pinned kernel configuration/release and deeper first-stage mount evidence, complete hardware compatibility and physical testing.
+
+- [x] Add bounded ramdisk, first-stage mount and raw ARM64 kernel banner/config observations to final diagnostics; compare filesystem types and module release evidence. Synthetic tests added; CI pending.
+- [ ] Support additional kernel compression and ramdisk formats, confirm actual hardware ABI and validate device boot/runtime.
