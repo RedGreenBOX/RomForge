@@ -37,9 +37,8 @@ try {
         $candidateDir = Join-Path $stage $profile
         New-Item -ItemType Directory -Path $candidateDir | Out-Null
         $candidate = Join-Path $candidateDir $name
-        $order = if ($profile -eq 'sorted') { 1 } else { 0 }
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        & $iscc "/DAppSource=$root" "/DTargetArch=$Architecture" "/DAppVersion=$Version" "/DCompactOrder=$order" "/O$candidateDir" (Join-Path $PSScriptRoot 'RomForge.iss')
+        & $iscc "/DAppSource=$root" "/DTargetArch=$Architecture" "/DAppVersion=$Version" "/DCompactOrder=$profile" "/O$candidateDir" (Join-Path $PSScriptRoot 'RomForge.iss')
         $exitCode = $LASTEXITCODE
         $timer.Stop()
         if ($exitCode -ne 0 -or !(Test-Path -LiteralPath $candidate -PathType Leaf) -or (Get-Item -LiteralPath $candidate).Length -lt 1MB) {

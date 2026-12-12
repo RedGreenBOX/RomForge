@@ -8,7 +8,10 @@
   #define AppVersion "0.1.0"
 #endif
 #ifndef CompactOrder
-  #define CompactOrder 0
+  #define CompactOrder "baseline"
+#endif
+#if CompactOrder != "baseline" && CompactOrder != "sorted"
+  #error Unsupported compression order
 #endif
 #if TargetArch == "x64"
   #define AllowedArch "x64os"
@@ -50,7 +53,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-#if CompactOrder == 1
+#if CompactOrder == "sorted"
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension sortfilesbyname
 #else
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
