@@ -77,3 +77,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Generate a reviewed native Super pipeline recipe directly from the project workspace set with explicit RAW target Super, strict identical slot checks, unique existing partition mapping, manifest pins and conservative capacity preflight; synthetic cases added, CI pending.
 - [ ] Connect reviewed recipes to experimental execution in the project wizard, implement adaptation and validate actual firmware images.
+
+- [x] Connect the reviewed project Super recipe to direct experimental execution, confirmation, per-stage progress, cancellation and result reporting; add end-to-end synthetic build regression cases. CI and interactive review pending.
+- [ ] Integrate reviewed adaptation changes and comprehensive final validation/export before physical testing.

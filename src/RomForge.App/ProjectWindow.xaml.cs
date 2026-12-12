@@ -16,6 +16,8 @@ public sealed partial class ProjectWindow : UserControl
     private ProjectAnalysis? snapshot;
     private PortExecutionResult? stagedReview;
     private ProjectWorkspaceSet? preparedWorkspaces;
+    private ProjectSuperRecipePlan? superPlan;
+    private bool superBuilt;
 
     private readonly Window owner;
     internal bool IsBusy=>operation.IsRunning||picking;
@@ -68,6 +70,8 @@ public sealed partial class ProjectWindow : UserControl
         ExportWorkspaces.IsEnabled=idle&&stagedReview==null;
         PlanSuperButton.IsEnabled=idle&&preparedWorkspaces!=null;
         PlanSuperButton.Visibility=preparedWorkspaces!=null?Visibility.Visible:Visibility.Collapsed;
+        BuildSuperButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
+        BuildSuperButton.IsEnabled=idle&&superPlan!=null&&!superBuilt;
         if(step==3&&stagedReview!=null&&!executed)NextButton.Content="Повторить подготовку рабочих областей";
     }
     private async void Browse(object sender,RoutedEventArgs e)
@@ -137,7 +141,7 @@ public sealed partial class ProjectWindow : UserControl
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
             AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";FirmwareArchive.Text=p.FirmwareArchive??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
-            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
+            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
@@ -156,7 +160,7 @@ public sealed partial class ProjectWindow : UserControl
     private void Back(object sender,RoutedEventArgs e)
     {
         if(operation.IsRunning||picking)return;
-        executed=false;stagedReview=null;preparedWorkspaces=null;
+        executed=false;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
@@ -215,6 +219,7 @@ public sealed partial class ProjectWindow : UserControl
             var file=await picker.PickSingleFileAsync();
             if(file==null||closed)return;
             string source=file.Path;
+            superPlan=null;superBuilt=false;
             string root=stagedReview!.Directory;
             string recipePath=Path.Combine(root,"super-pipeline-"+Guid.NewGuid().ToString("N")[..8]+".json");
             using var work=operation.Begin();RefreshButtons();
@@ -225,14 +230,58 @@ public sealed partial class ProjectWindow : UserControl
                 string report=ReportOutput.PreviewOnly(new{recipePath,plan},token);
                 token.ThrowIfCancellationRequested();
                 PipelineRecipeGenerator.SaveRecipe(recipePath,plan.Preview);
-                return report;
+                return (Plan:plan,Report:report);
             });
             if(closed)return;
-            Review.Text=result;
+            superPlan=result.Plan;
+            Review.Text=result.Report;
             ReviewSummary.Text="Рецепт Super: "+recipePath;
             Status.Text="Рецепт сохранён. Не содержит адаптацию или разрешение на прошивку.";
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
+    private async void BuildSuper(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||superPlan==null||superBuilt)return;
+        var plan=superPlan;
+        picking=true;RefreshButtons();
+        try
+        {
+            _=CurrentAnalysis();
+            string output=Path.Combine(stagedReview!.Directory,"super-build-"+Guid.NewGuid().ToString("N")[..8]);
+            int count=plan.Preview.Recipe.Partitions.Count;
+            string names=string.Join(", ",plan.Preview.Recipe.Partitions.Select(j=>j.Partition));
+            var dialog=new ContentDialog
+            {
+                Title="Экспериментальная пересборка Super",
+                Content=new TextBlock{TextWrapping=TextWrapping.Wrap,Text=
+                    $"Разделов: {count} ({names}).\nИсточник: {plan.SourceSuper}\nРезультат: {output}\n"+
+                    "Будут пересобраны выбранные файловые системы и создан новый Super. "+
+                    "Boot, адаптация оборудования и AVB не включены. Не для прошивки."},
+                PrimaryButtonText="Собрать",CloseButtonText="Отмена",XamlRoot=XamlRoot
+            };
+            if(await dialog.ShowAsync()!=ContentDialogResult.Primary||closed)return;
+            using var work=operation.Begin();RefreshButtons();
+            Status.Text="Проверка исходного Super и рабочих областей…";
+            int shown=0;
+            var result=await work.RunAsync(token=>PortPipelineExecutor.RunAsync(plan.SourceSuper,output,
+                plan.Preview.Recipe,token,progress:(done,total,phase)=>DispatcherQueue.TryEnqueue(()=>
+                {
+                    if(!closed&&operation.IsRunning&&!superBuilt&&done>=shown)
+                    {
+                        shown=done;Status.Text=$"Сборка: {phase} · сделано {done}/{total}, осталось {total-done}";
+                    }
+                })));
+            if(closed)return;
+            superBuilt=true;
+            ReviewSummary.Text="Экспериментальный Super: "+Path.Combine(result.Directory,result.SuperFile);
+            Review.Text=ReportOutput.PreviewOnly(result);
+            Status.Text=$"Сборка завершена: {result.Partitions.Count+1}/{count+1}. Не для прошивки.";
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Сборка отменена; рецепт сохранён.";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
     }

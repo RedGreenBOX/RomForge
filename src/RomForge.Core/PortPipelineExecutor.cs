@@ -15,7 +15,7 @@ public sealed record PortPipelineResult(string Directory,string Status,string Su
 /// <summary>Experimental offline pipeline for already exported, explicitly selected partition workspaces.</summary>
 public static class PortPipelineExecutor
 {
-    public static async Task<PortPipelineResult> RunAsync(string sourceSuper,string output,PortPipelineRecipe recipe,CancellationToken token=default,IReadOnlyDictionary<string,FirmwareAvbPolicy>? signing=null,string? keyPem=null)
+    public static async Task<PortPipelineResult> RunAsync(string sourceSuper,string output,PortPipelineRecipe recipe,CancellationToken token=default,IReadOnlyDictionary<string,FirmwareAvbPolicy>? signing=null,string? keyPem=null,Action<int,int,string>? progress=null)
     {
         if(recipe.SchemaVersion!=1||recipe.MaxSuperBytes<=0||recipe.MaxTotalContentBytes<0||
             recipe.Partitions==null||recipe.Partitions.Count is <1 or >32||recipe.MaxParallelPartitions is <1 or >2)
@@ -68,6 +68,8 @@ public static class PortPipelineExecutor
                 GC.GetGCMemoryInfo().TotalAvailableMemoryBytes>=4L*1024*1024*1024&&
                 recipe.Partitions.All(j=>j.Rebuild.Backend is "native-ext4" or "native-erofs")?2:1;
             phase="partition-jobs";
+            int completedCount=0,totalSteps=recipe.Partitions.Count+1;
+            progress?.Invoke(0,totalSteps,"partition-rebuild");
             async Task RunJob(int index,CancellationToken jobToken)
             {
                 var job=recipe.Partitions[index];
@@ -111,6 +113,8 @@ public static class PortPipelineExecutor
                 }
                 completed[index]=new(job.Partition,result.ManifestSha256,result.Sha256,result.Bytes,
                     "jobs/"+job.Partition+"/rebuilt/rebuild-report.json",signedImage,signed);
+                int done=Interlocked.Increment(ref completedCount);
+                progress?.Invoke(done,totalSteps,job.Partition);
                 }
                 catch(Exception error) when(error is not OperationCanceledException)
                 {throw new InvalidOperationException(jobPhase+": "+error.Message,error);}
@@ -130,6 +134,7 @@ public static class PortPipelineExecutor
             // capacity, source digest, replacement digests and readback independently.
             var superRecipe=new SuperBuildRecipe(recipe.Slot,recipe.MaxSuperBytes,recipe.ReserveBytes,sourceDigest,Array.AsReadOnly(replacements));
             phase="super-resize";
+            progress?.Invoke(recipe.Partitions.Count,totalSteps,"super-resize");
             var built=await ResizedSuperBuilder.BuildAsync(sourceSuper,Path.Combine(stage,"super.img"),superRecipe,token);
             foreach(var replacement in replacements)
                 if(!built.PartitionHashes.TryGetValue(replacement.Partition,out string? sha)||sha!=SuperBuildRecipe.Digest(replacement.Sha256))

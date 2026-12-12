@@ -78,6 +78,44 @@ internal static class UniversalProjectChecks
             await Reject(()=>ProjectSuperRecipePlanner.GenerateAsync(subset with{Partitions=[system with{ManifestSha256=new string('0',64)}]},superFile,project.MaxBytes));
             super[14336+900]^=1;File.WriteAllBytes(superFile,super);
             await Reject(()=>ProjectSuperRecipePlanner.GenerateAsync(subset,superFile,project.MaxBytes));
+            // Full two-partition layout with enough room for native filesystem metadata.
+            string fullSuper=Path.Combine(root.FullName,"full-super.img");
+            byte[] original=SuperMetadataChecks.CreateImage();
+            var metadata=SuperMetadataReader.Read(new MemoryStream(original),1);
+            const int capacity=1024*1024,partBytes=128*1024;
+            byte[] full=new byte[capacity];
+            original.AsSpan(0,12288).CopyTo(full);
+            var template=metadata with
+            {
+                Devices=[metadata.Devices[0] with{SizeBytes=capacity}],
+                Groups=[metadata.Groups[0] with{MaximumBytes=capacity-20480,UsedBytes=2*partBytes}],
+                Partitions=[metadata.Partitions[0] with{SizeBytes=partBytes,Extents=[new(partBytes/512,0,40,0)]},
+                    new SuperPartition("vendor_a","test",1,partBytes,[new(partBytes/512,0,40+partBytes/512,0)])]
+            };
+            byte[] slot=SuperMetadataWriter.Encode(template);
+            for(int i=0;i<4;i++)slot.CopyTo(full,12288+i*1024);
+            File.WriteAllBytes(fullSuper,full);
+            var fullPlan=await ProjectSuperRecipePlanner.GenerateAsync(workspaces,fullSuper,project.MaxBytes);
+            string builtDir=Path.Combine(output,"built-super");
+            var progress=new List<(int Done,int Total,string Phase)>();
+            var built=await PortPipelineExecutor.RunAsync(fullPlan.SourceSuper,builtDir,fullPlan.Preview.Recipe,
+                progress:(done,total,phase)=>progress.Add((done,total,phase)));
+            Check(!built.FlashEnabled&&built.Partitions.Count==2&&built.Status=="EXPERIMENTAL_SUPER","Integrated Super result mismatch.");
+            Check(built.SuperSha256==Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(builtDir,built.SuperFile))))&&
+                File.ReadAllBytes(fullSuper).SequenceEqual(full),"Integrated Super digest or source mismatch.");
+            Check(progress.First().Done==0&&progress.Last()==(2,3,"super-resize"),"Integrated pipeline progress mismatch.");
+            string failed=Path.Combine(output,"failed-super");
+            full[40*512]^=1;File.WriteAllBytes(fullSuper,full);
+            await Reject(()=>PortPipelineExecutor.RunAsync(fullPlan.SourceSuper,failed,fullPlan.Preview.Recipe));
+            Check(!Directory.Exists(failed),"Changed Super published output.");
+            full[40*512]^=1;File.WriteAllBytes(fullSuper,full);
+            try
+            {
+                await PortPipelineExecutor.RunAsync(fullPlan.SourceSuper,failed,fullPlan.Preview.Recipe,new CancellationToken(true));
+                throw new Exception("Canceled build accepted.");
+            }
+            catch(OperationCanceledException){}
+            Check(!Directory.Exists(failed),"Canceled build published output.");
             Directory.Delete(workspaces.Directory,true);
             var limited=ProjectWorkspacePreparer.Prepare(result,result.Bytes);
             Check(limited.ContentBytes==0&&limited.Partitions.Count(x=>x.Status=="review-required")==2,"Workspace budget not enforced.");
