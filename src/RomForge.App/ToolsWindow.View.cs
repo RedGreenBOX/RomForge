@@ -530,7 +530,7 @@ public sealed partial class ToolsWindow
         element97.Children.Add(Busy);
         Status = new TextBlock();
         Grid.SetColumn(Status, 2);
-        Status.Text = "Выберите образ или файл для работы."
+        Status.Text = "Выберите образ или файл для работы.";
         Status.TextWrapping = TextWrapping.Wrap;
         Status.VerticalAlignment = VerticalAlignment.Center;
         element97.Children.Add(Status);
