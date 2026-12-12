@@ -381,17 +381,17 @@ public sealed partial class ProjectWindow : UserControl
         {
             _=CurrentAnalysis();
             string path=Path.Combine(review.Directory,"RomForge-review-"+Guid.NewGuid().ToString("N")[..8]+".zip");
-            Status.Text="Проверка итогового Super…";
+            Status.Text="Проверка итогового Super и статическая диагностика…";
             var result=await work.RunAsync(token=>ProjectReviewExport.ExportAsync(review,plan,built,path,token,
                 (done,total,phase)=>DispatcherQueue.TryEnqueue(()=>
                 {
                     if(!closed&&operation.IsRunning)
                         Status.Text=$"Экспорт: {phase} · {done}/{total}, осталось {total-done}";
-                })));
+                }),includeFinalDiagnostics:true));
             if(closed)return;
             ReviewSummary.Text="Экспериментальный ZIP: "+result.Archive;
             Review.Text=ReportOutput.PreviewOnly(result);
-            Status.Text="Экспорт: 4/4. Целостность проверена. Не для прошивки.";
+            Status.Text="Экспорт: 5/5. Целостность проверена, статический отчёт включён. Не для прошивки.";
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Экспорт отменён.";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}

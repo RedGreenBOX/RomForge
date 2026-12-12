@@ -127,11 +127,25 @@ internal static class UniversalProjectChecks
                 using var superEntry=zip.GetEntry("review/super.img")!.Open();
                 Check(Convert.ToHexStringLower(SHA256.HashData(superEntry))==built.SuperSha256,"Review archive Super hash mismatch.");
             }
+            string finalZip=Path.Combine(output,"review-with-diagnostics.zip");
+            var finalExport=await ProjectReviewExport.ExportAsync(result,fullPlan,built,finalZip,includeFinalDiagnostics:true);
+            Check(finalExport.Manifest.Files.Count==3&&!finalExport.Manifest.CompatibilityVerified,"Final diagnostics manifest mismatch.");
+            using(var zip=System.IO.Compression.ZipFile.OpenRead(finalZip))
+            {
+                var reportEntry=zip.GetEntry("reports/final-compatibility.json")??throw new Exception("Final diagnostics missing.");
+                using var input=reportEntry.Open();
+                var report=System.Text.Json.JsonSerializer.Deserialize<ProjectFinalCompatibilityReport>(input,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+                Check(report.SuperSha256==built.SuperSha256&&report.Scanned.Count==2&&report.NotScanned.Contains("boot")&&
+                    report.Report.Workspaces==2&&!report.CompatibilityVerified&&!report.FlashEnabled,"Final diagnostic provenance mismatch.");
+            }
+            Check(!Directory.EnumerateDirectories(builtDir,".final-diagnostics-*").Any(),"Final diagnostics temporary data leaked.");
             string rejectedZip=Path.Combine(output,"rejected.zip");
             string builtImage=Path.Combine(builtDir,built.SuperFile);
             byte[] pristine=File.ReadAllBytes(builtImage);byte[] damaged=(byte[])pristine.Clone();damaged[^1]^=1;
             File.WriteAllBytes(builtImage,damaged);
             await Reject(()=>ProjectReviewExport.ExportAsync(result,fullPlan,built,rejectedZip));
+            await Reject(()=>ProjectFinalCompatibility.AnalyzeAsync(result,fullPlan,built,0,1024*1024));
             File.WriteAllBytes(builtImage,pristine);
             try
             {

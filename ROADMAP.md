@@ -89,3 +89,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add independently verified experimental ZIP review export with all logical partition readback, preserved partition digests, reference images, manifest and checksums; synthetic tests added, CI pending.
 - [ ] Integrate final-image compatibility evidence and complete firmware composition; validate AVB, runtime and real devices. Review ZIP is not an installable ROM.
+
+- [x] Add static compatibility evidence extracted directly from final rebuilt Super, bind report to image digests, include coverage and report in the review ZIP; synthetic regression added, CI pending.
+- [ ] Extend evidence to untouched logical partitions and boot/runtime/AVB; retain explicit unknowns and device validation.

@@ -129,7 +129,7 @@ public sealed partial class ProjectWindow
         DiagnoseButton=new Button{Content="Проверить совместимость проекта…",Visibility=Visibility.Collapsed};
         DiagnoseButton.Click+=DiagnoseProject;reviewHeader.Children.Add(DiagnoseButton);
         reviewHeader.Children.Add(BuildSuperButton);
-        ExportButton=new Button{Content="Проверить и экспортировать экспериментальный ZIP",Visibility=Visibility.Collapsed};
+        ExportButton=new Button{Content="Диагностика Super и экспорт ZIP",Visibility=Visibility.Collapsed};
         ExportButton.Click+=ExportReview;reviewHeader.Children.Add(ExportButton);
         reviewHeader.Children.Add(Hint("Для рецепта выберите RAW Super целевого устройства. Неоднозначные слоты требуют ручной настройки."));
         RecipeFile=new TextBox{Header="Путь нового рецепта (.json)"};reviewHeader.Children.Add(More("Экспорт рецепта",RecipeFile));

@@ -18,7 +18,7 @@ public static class ProjectReviewExport
 {
     public static async Task<ProjectExportResult> ExportAsync(PortExecutionResult review,ProjectSuperRecipePlan plan,
         PortPipelineResult built,string destination,CancellationToken token=default,
-        Action<int,int,string>? progress=null)
+        Action<int,int,string>? progress=null,bool includeFinalDiagnostics=false)
     {
         token.ThrowIfCancellationRequested();
         var recipe=plan.Preview.Recipe;
@@ -40,7 +40,8 @@ public static class ProjectReviewExport
         if(expected.Count!=observed.Count||expected.Keys.Any(k=>!observed.ContainsKey(k))||
             observed.Values.Any(p=>p.SignedImage!=null||p.Signing!=null))
             throw new InvalidDataException("Unexpected build partition set or signing state.");
-        progress?.Invoke(0,4,"super-readback");
+        int stages=includeFinalDiagnostics?5:4;
+        progress?.Invoke(0,stages,"super-readback");
         var compare=await SuperImageOperations.CompareAsync(source,super,recipe.Slot,recipe.MaxSuperBytes,token);
         var before=compare.Stock;var after=compare.Rebuilt;
         if(before.Metadata.BackupUsed||after.Metadata.BackupUsed||before.Metadata.Geometry.BackupUsed||
@@ -71,7 +72,7 @@ public static class ProjectReviewExport
         }
         if(PipelinePaths.Hash(source,token)!=sourceHash||PipelinePaths.Hash(super,token)!=builtHash)
             throw new InvalidDataException("Super changed during readback.");
-        progress?.Invoke(1,4,"reference-images");
+        progress?.Invoke(1,stages,"reference-images");
         var inputs=new List<(string Source,ProjectExportFile File)>
         {
             (super,new("review/super.img",built.SuperBytes,builtHash,"experimental-super"))
@@ -91,28 +92,41 @@ public static class ProjectReviewExport
                 throw new InvalidDataException("Reference image changed: "+name);
             inputs.Add((path,new("reference/"+name+".img",row.Bytes,pin,"unchanged-reference")));
         }
+        byte[]? diagnosticBytes=null;ProjectExportFile? diagnosticFile=null;
+        if(includeFinalDiagnostics)
+        {
+            progress?.Invoke(2,stages,"final-diagnostics");
+            var diagnostic=await ProjectFinalCompatibility.AnalyzeAsync(review,plan,built,
+                Math.Min(recipe.MaxSuperBytes,512L*1024*1024),Math.Min(recipe.MaxSuperBytes,256L*1024*1024),token);
+            diagnosticBytes=JsonSerializer.SerializeToUtf8Bytes(diagnostic,RecipeJson.Options);
+            diagnosticFile=new("reports/final-compatibility.json",diagnosticBytes.Length,
+                Convert.ToHexStringLower(SHA256.HashData(diagnosticBytes)),"static-final-image-review");
+        }
+        var files=inputs.Select(x=>x.File).ToList();
+        if(diagnosticFile!=null)files.Add(diagnosticFile);
         var limitations=new string[]{
             "Experimental offline review archive; not an OTA or flashing package.",
             "Static integrity readback does not establish hardware or runtime compatibility.",
             "AVB chain, kernel, first-stage mounts, SELinux and device testing remain unverified.",
             "Reference images are unchanged, not rebuilt; stock firmware and flashing tools are excluded.",
-            "The separate project compatibility report concerns workspace inputs, not final runtime behavior."
+            includeFinalDiagnostics?"Final static diagnostics cover only the explicitly rebuilt logical partitions; omitted partitions and runtime checks remain unverified.":
+                "Final static diagnostics not included; only integrity verification performed."
         };
         var manifest=new ProjectExportManifest(1,"EXPERIMENTAL_REVIEW_ARCHIVE",review.Codename,sourceHash,
-            recipe.Slot,inputs.Select(x=>x.File).ToArray(),partitions.AsReadOnly(),review.Issues,
+            recipe.Slot,files.AsReadOnly(),partitions.AsReadOnly(),review.Issues,
             limitations,true,false,false);
         byte[] manifestBytes=JsonSerializer.SerializeToUtf8Bytes(manifest,RecipeJson.Options);
         string manifestHash=Convert.ToHexStringLower(SHA256.HashData(manifestBytes));
         byte[] readme=Encoding.UTF8.GetBytes(string.Join("\n",limitations)+"\n");
         string readmeHash=Convert.ToHexStringLower(SHA256.HashData(readme));
-        byte[] checksums=Encoding.UTF8.GetBytes(string.Join("\n",inputs.Select(x=>x.File.Sha256+"  "+x.File.File)
+        byte[] checksums=Encoding.UTF8.GetBytes(string.Join("\n",files.Select(x=>x.Sha256+"  "+x.File)
             .Append(manifestHash+"  manifest.json").Append(readmeHash+"  README.txt"))+"\n");
         string checksumHash=Convert.ToHexStringLower(SHA256.HashData(checksums));
         string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";
         bool created=false;
         try
         {
-            progress?.Invoke(2,4,"zip-write");
+            progress?.Invoke(stages-2,stages,"zip-write");
             await using(var file=new FileStream(temporary,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
             {
                 created=true;
@@ -132,14 +146,15 @@ public static class ProjectReviewExport
                         token.ThrowIfCancellationRequested();
                         using var entry=zip.CreateEntry(name,CompressionLevel.Optimal).Open();entry.Write(content);
                     }
+                    if(diagnosticFile!=null)Write(diagnosticFile.File,diagnosticBytes!);
                     Write("manifest.json",manifestBytes);Write("README.txt",readme);Write("SHA256SUMS.txt",checksums);
                 }
                 file.Flush(true);
                 file.Position=0;
-                progress?.Invoke(3,4,"zip-readback");
+                progress?.Invoke(stages-1,stages,"zip-readback");
                 using(var zip=new ZipArchive(file,ZipArchiveMode.Read,true))
                 {
-                    var all=inputs.Select(x=>x.File).Append(new("manifest.json",manifestBytes.Length,manifestHash,"report"))
+                    var all=files.Append(new("manifest.json",manifestBytes.Length,manifestHash,"report"))
                         .Append(new("README.txt",readme.Length,readmeHash,"notice"))
                         .Append(new("SHA256SUMS.txt",checksums.Length,checksumHash,"checksums")).ToArray();
                     if(zip.Entries.Count!=all.Length)throw new InvalidDataException("ZIP entry count mismatch.");
