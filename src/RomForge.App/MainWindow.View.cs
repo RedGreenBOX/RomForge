@@ -520,7 +520,7 @@ public sealed partial class MainWindow
         this.Content = Shell;
         SummaryList.Spacing = 6;
         Navigation.SelectionChanged += Navigate;
-        ToolSearch.TextChanged += ToolSearchChanged;
+        ToolSearch.RegisterPropertyChangedCallback(TextBox.TextProperty, ToolSearchPropertyChanged);
         Category.SelectionChanged += CategoryChanged;
         Operation.SelectionChanged += OperationChanged;
         EditRecipeButton.Click += EditRecipe;

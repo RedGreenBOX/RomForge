@@ -14,7 +14,8 @@ public sealed partial class MainWindow : Window
     private sealed record PreparedReport(ReportOutput Full,string[] Summary);
     private void ClearReport(){fullReport?.Dispose();fullReport=null;}
     private int previousOperation=-1;
-    private bool updatingOperations;
+    private bool updatingOperations,searchUpdateQueued;
+    private string appliedSearchQuery="";
     private readonly Dictionary<string,TextBox> extraFields=new(StringComparer.Ordinal);
     private readonly List<(TextBox Name,TextBox Image,TextBox Hash)> replacementRows=new();
     private int SelectedKind=>Operation.SelectedItem is ComboBoxItem item&&item.Tag is int id?id:-1;
@@ -86,9 +87,9 @@ public sealed partial class MainWindow : Window
         }
         if(!visited.SetEquals(expectedIds))throw new InvalidOperationException("Missing operation forms: "+string.Join(",",expectedIds.Except(visited)));
         Navigation.SelectedIndex=1;
+        if(activePage!="operations")throw new InvalidOperationException("Search test could not open tools page.");
         Category.SelectedIndex=0;
-        // TextChanged can be delivered asynchronously by WinUI after setting Text.
-        // Yield to the dispatcher and verify the actual event-driven result.
+        // Verify the visible page's event-driven filtering, including a zero-result query.
         await CheckSearchAsync("__no_such_operation__",()=>Operation.Items.Count==0&&!RunButton.IsEnabled);
         await CheckSearchAsync("Super",()=>Operation.Items.Count>0&&RunButton.IsEnabled&&
             Operation.Items.OfType<ComboBoxItem>().All(item=>((string)item.Content).Contains("Super",StringComparison.OrdinalIgnoreCase)));
@@ -106,10 +107,10 @@ public sealed partial class MainWindow : Window
     {
         ToolSearch.Text=query;
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
-        while(!expected())
+        while(appliedSearchQuery!=query.Trim()||!expected())
         {
             if(closed||System.Diagnostics.Stopwatch.GetElapsedTime(started)>TimeSpan.FromSeconds(4))
-                throw new InvalidOperationException($"Tool search '{query}' failed: count={Operation.Items.Count}; selected={SelectedKind}; run={RunButton.IsEnabled}.");
+                throw new InvalidOperationException($"Tool search '{query}' failed: text={ToolSearch.Text}; applied={appliedSearchQuery}; count={Operation.Items.Count}; selected={SelectedKind}; run={RunButton.IsEnabled}; page={activePage}.");
             await Task.Delay(25);
         }
         StartupDiagnostics.Write($"UI search passed: '{query}', {Operation.Items.Count} operation(s)");
@@ -157,6 +158,7 @@ public sealed partial class MainWindow : Window
         OperationsPage.Visibility=OperationFooter.Visibility=tag=="operations"?Visibility.Visible:Visibility.Collapsed;
         SettingsPage.Visibility=tag=="settings"?Visibility.Visible:Visibility.Collapsed;
         activePage=tag;
+        if(tag=="operations")QueueSearchUpdate();
     }
     private void LoadTheme()
     {
@@ -223,9 +225,22 @@ public sealed partial class MainWindow : Window
     {
         if(initialized)PopulateOperations();
     }
-    private void ToolSearchChanged(object sender,TextChangedEventArgs e)
+    private void ToolSearchPropertyChanged(DependencyObject sender,DependencyProperty property)
     {
-        if(initialized&&!operation.IsRunning&&!picking)PopulateOperations();
+        QueueSearchUpdate();
+    }
+    private void QueueSearchUpdate()
+    {
+        // Observe the Text dependency property rather than relying on TextChanged
+        // delivery from the control template. Defer visual-tree changes to the dispatcher.
+        if(!initialized||closed||searchUpdateQueued)return;
+        searchUpdateQueued=true;
+        if(!DispatcherQueue.TryEnqueue(()=>
+        {
+            searchUpdateQueued=false;
+            if(!closed&&!operation.IsRunning&&!picking&&appliedSearchQuery!=ToolSearch.Text.Trim())
+                PopulateOperations();
+        }))searchUpdateQueued=false;
     }
     private void PopulateOperations()
     {
@@ -248,6 +263,7 @@ public sealed partial class MainWindow : Window
             Operation.SelectedIndex=Operation.Items.Count==0?-1:selected;
         }
         finally{updatingOperations=false;}
+        appliedSearchQuery=query;
         UpdateOperation();
     }
     private void OperationChanged(object sender,SelectionChangedEventArgs e)
@@ -467,6 +483,7 @@ public sealed partial class MainWindow : Window
         bool idle=!operation.IsRunning&&!picking;
         InputForm.IsEnabled=idle;RunButton.IsEnabled=idle&&SelectedKind>=0;SaveReportButton.IsEnabled=idle&&fullReport!=null;
         CancelButton.IsEnabled=operation.CanCancel;Busy.IsActive=operation.IsRunning;
+        if(idle&&appliedSearchQuery!=ToolSearch.Text.Trim())QueueSearchUpdate();
     }
     private void Cancel(object sender,RoutedEventArgs e)
     {if(closed||!operation.IsRunning)return;operation.Cancel();RefreshButtons();Status.Text="Запрошена отмена…";}
