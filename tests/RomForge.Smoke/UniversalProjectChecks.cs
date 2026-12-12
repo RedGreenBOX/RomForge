@@ -57,6 +57,27 @@ internal static class UniversalProjectChecks
                 string manifest=Path.Combine(workspaces.Directory,row.Workspace!,"workspace.json");
                 Check(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(manifest)))==row.ManifestSha256,"Workspace manifest hash mismatch.");
             }
+            string superFile=Path.Combine(root.FullName,"super.img");
+            byte[] super=SuperMetadataChecks.CreateImage();
+            super.AsSpan(13312,1024).CopyTo(super.AsSpan(12288,1024));
+            super.AsSpan(15360,1024).CopyTo(super.AsSpan(14336,1024));
+            File.WriteAllBytes(superFile,super);
+            // The one-partition fixture deliberately has no vendor; the full automatic plan must fail.
+            await Reject(()=>ProjectSuperRecipePlanner.GenerateAsync(workspaces,superFile,project.MaxBytes));
+            var system=workspaces.Partitions.Single(x=>x.Partition=="system");
+            var subset=workspaces with{Partitions=[system],ContentBytes=system.ContentBytes};
+            var plan=await ProjectSuperRecipePlanner.GenerateAsync(subset,superFile,project.MaxBytes);
+            Check(!plan.FlashEnabled&&plan.Preview.MaximumSizeBudget.AggregateFits&&
+                plan.Preview.Recipe.Partitions.Single().Partition=="system_a"&&
+                plan.Preview.Recipe.Partitions.Single().Rebuild.MaxImageBytes==4096&&
+                plan.Preview.Recipe.Partitions.Single().Rebuild.Backend=="native-erofs","Automatic Super recipe mismatch.");
+            string pipelinePath=Path.Combine(output,"super-pipeline.json");
+            PipelineRecipeGenerator.SaveRecipe(pipelinePath,plan.Preview);
+            Check(PortPipelineRecipe.ReadFile(pipelinePath).SourceSha256==Convert.ToHexStringLower(SHA256.HashData(super)),"Recipe pin mismatch.");
+            await Reject(()=>ProjectSuperRecipePlanner.GenerateAsync(subset with{Partitions=[system with{Status="review-required"}]},superFile,project.MaxBytes));
+            await Reject(()=>ProjectSuperRecipePlanner.GenerateAsync(subset with{Partitions=[system with{ManifestSha256=new string('0',64)}]},superFile,project.MaxBytes));
+            super[14336+900]^=1;File.WriteAllBytes(superFile,super);
+            await Reject(()=>ProjectSuperRecipePlanner.GenerateAsync(subset,superFile,project.MaxBytes));
             Directory.Delete(workspaces.Directory,true);
             var limited=ProjectWorkspacePreparer.Prepare(result,result.Bytes);
             Check(limited.ContentBytes==0&&limited.Partitions.Count(x=>x.Status=="review-required")==2,"Workspace budget not enforced.");

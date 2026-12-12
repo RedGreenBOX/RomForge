@@ -13,7 +13,7 @@ public sealed partial class ProjectWindow
     private CheckBox AutoFirmware=null!,ExportWorkspaces=null!;
     private Grid SelectPage=null!,ReviewPage=null!;
     private ListView Candidates=null!;
-    private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!;
+    private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!,PlanSuperButton=null!;
     private ProgressRing Busy=null!;
 
     private static TextBlock Heading(string text,double size=18)=>new(){Text=text,FontSize=size,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
@@ -120,6 +120,9 @@ public sealed partial class ProjectWindow
         reviewHeader.Children.Add(Hint("Создаётся рабочий комплект образов для проверки. Он не разрешён к прошивке."));
         ExportWorkspaces=new CheckBox{Content="Автоматически подготовить рабочие области EXT4/EROFS",IsChecked=true};reviewHeader.Children.Add(ExportWorkspaces);
         reviewHeader.Children.Add(Hint("Лимит проекта включает IMG и содержимое рабочих областей; неполные метаданные отмечаются в отчёте."));
+        PlanSuperButton=new Button{Content="Создать рецепт Super из рабочих областей…",Visibility=Visibility.Collapsed};
+        PlanSuperButton.Click+=PlanSuper;reviewHeader.Children.Add(PlanSuperButton);
+        reviewHeader.Children.Add(Hint("Для рецепта выберите RAW Super целевого устройства. Неоднозначные слоты требуют ручной настройки."));
         RecipeFile=new TextBox{Header="Путь нового рецепта (.json)"};reviewHeader.Children.Add(More("Экспорт рецепта",RecipeFile));
         ReviewPage.Children.Add(PanelCard(reviewHeader));
         Review=DetailsBox();Review.MaxHeight=420;ScrollViewer.SetVerticalScrollBarVisibility(Review,ScrollBarVisibility.Auto);

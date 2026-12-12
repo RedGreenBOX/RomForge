@@ -74,3 +74,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Connect the project wizard's review IMG stage to automatic metadata-aware EXT4/EROFS workspace export, SHA-256 verification, aggregate content budget and per-partition report. Synthetic regression cases added; new CI and interactive review pending.
 - [ ] Connect prepared workspaces to reviewed native Super build recipes and end-to-end execution with explicit target layout; validate real images and adaptation separately.
+
+- [x] Generate a reviewed native Super pipeline recipe directly from the project workspace set with explicit RAW target Super, strict identical slot checks, unique existing partition mapping, manifest pins and conservative capacity preflight; synthetic cases added, CI pending.
+- [ ] Connect reviewed recipes to experimental execution in the project wizard, implement adaptation and validate actual firmware images.

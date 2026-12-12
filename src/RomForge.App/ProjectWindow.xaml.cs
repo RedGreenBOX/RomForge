@@ -15,6 +15,7 @@ public sealed partial class ProjectWindow : UserControl
     private readonly UiOperation operation=new();
     private ProjectAnalysis? snapshot;
     private PortExecutionResult? stagedReview;
+    private ProjectWorkspaceSet? preparedWorkspaces;
 
     private readonly Window owner;
     internal bool IsBusy=>operation.IsRunning||picking;
@@ -65,6 +66,8 @@ public sealed partial class ProjectWindow : UserControl
         CancelButton.IsEnabled=operation.CanCancel;Busy.IsActive=operation.IsRunning;
         ConfigPage.IsEnabled=idle;Candidates.IsEnabled=idle;RecipeFile.IsEnabled=idle;
         ExportWorkspaces.IsEnabled=idle&&stagedReview==null;
+        PlanSuperButton.IsEnabled=idle&&preparedWorkspaces!=null;
+        PlanSuperButton.Visibility=preparedWorkspaces!=null?Visibility.Visible:Visibility.Collapsed;
         if(step==3&&stagedReview!=null&&!executed)NextButton.Content="Повторить подготовку рабочих областей";
     }
     private async void Browse(object sender,RoutedEventArgs e)
@@ -134,7 +137,7 @@ public sealed partial class ProjectWindow : UserControl
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
             AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";FirmwareArchive.Text=p.FirmwareArchive??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
-            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
+            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
@@ -153,7 +156,7 @@ public sealed partial class ProjectWindow : UserControl
     private void Back(object sender,RoutedEventArgs e)
     {
         if(operation.IsRunning||picking)return;
-        executed=false;stagedReview=null;
+        executed=false;stagedReview=null;preparedWorkspaces=null;
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
@@ -199,6 +202,41 @@ public sealed partial class ProjectWindow : UserControl
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{cts.Dispose();if(!closed)RefreshButtons();}
     }
+    private async void PlanSuper(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||preparedWorkspaces==null)return;
+        var set=preparedWorkspaces;
+        picking=true;RefreshButtons();
+        try
+        {
+            var current=CurrentAnalysis();
+            var picker=new FileOpenPicker();
+            picker.FileTypeFilter.Add(".img");InitPicker(picker);
+            var file=await picker.PickSingleFileAsync();
+            if(file==null||closed)return;
+            string source=file.Path;
+            string root=stagedReview!.Directory;
+            string recipePath=Path.Combine(root,"super-pipeline-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            using var work=operation.Begin();RefreshButtons();
+            Status.Text="Проверка RAW Super и формирование рецепта…";
+            var result=await work.RunAsync(async token=>
+            {
+                var plan=await ProjectSuperRecipePlanner.GenerateAsync(set,source,current.Project.MaxBytes,token:token);
+                string report=ReportOutput.PreviewOnly(new{recipePath,plan},token);
+                token.ThrowIfCancellationRequested();
+                PipelineRecipeGenerator.SaveRecipe(recipePath,plan.Preview);
+                return report;
+            });
+            if(closed)return;
+            Review.Text=result;
+            ReviewSummary.Text="Рецепт Super: "+recipePath;
+            Status.Text="Рецепт сохранён. Не содержит адаптацию или разрешение на прошивку.";
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
     private async void Next(object sender,RoutedEventArgs e)
     {
         if(closed||operation.IsRunning||picking||executed)return;
@@ -263,6 +301,7 @@ public sealed partial class ProjectWindow : UserControl
                                 Status.Text=$"2/2: {name} · сделано {done}/{total}, осталось {total-done}";
                         })));
                     if(closed)return;
+                    preparedWorkspaces=set;
                     executed=true;
                     Review.Text=ReportOutput.PreviewOnly(new{images=prepared,workspaces=set});
                     int complete=set.Partitions.Count(x=>x.Status=="workspace-complete");
