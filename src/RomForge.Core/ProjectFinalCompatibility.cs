@@ -4,7 +4,8 @@ public sealed record FinalPartitionEvidence(string Partition,string Role,long Im
     long ContentBytes,int Entries,bool TraversalComplete,int IncompleteEntries);
 public sealed record ProjectFinalCompatibilityReport(string Status,string SuperSha256,uint Slot,
     IReadOnlyList<FinalPartitionEvidence> Scanned,IReadOnlyList<string> NotScanned,
-    CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled);
+    CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled,
+    IReadOnlyList<ReferenceBootObservation>? Boot=null);
 
 /// <summary>Static evidence from the actual logical filesystems inside a completed experimental Super.
 /// Only explicitly mapped rebuilt partitions are examined. No runtime or flashing approval.</summary>
@@ -91,7 +92,8 @@ public static class ProjectFinalCompatibility
                 throw new InvalidDataException("Final Super changed during analysis.");
             var omitted=metadata.Partitions.Where(p=>!selected.Contains(p.Name)).Select(p=>p.Name)
                 .Concat(plan.ImageOnlyPartitions).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            return new("STATIC_FINAL_IMAGE_REVIEW",pin,recipe.Slot,evidence.AsReadOnly(),omitted,report,false,false);
+            var boot=ProjectBootEvidence.Analyze(review,plan.ImageOnlyPartitions,token);
+            return new("STATIC_FINAL_IMAGE_REVIEW",pin,recipe.Slot,evidence.AsReadOnly(),omitted,report,false,false,boot);
         }
         finally{Directory.Delete(temporary,true);}
     }

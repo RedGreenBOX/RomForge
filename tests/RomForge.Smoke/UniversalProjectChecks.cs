@@ -138,6 +138,10 @@ internal static class UniversalProjectChecks
                     new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
                 Check(report.SuperSha256==built.SuperSha256&&report.Scanned.Count==2&&report.NotScanned.Contains("boot")&&
                     report.Report.Workspaces==2&&!report.CompatibilityVerified&&!report.FlashEnabled,"Final diagnostic provenance mismatch.");
+                var bootEvidence=report.Boot?.Single()??throw new Exception("Missing reference boot evidence.");
+                Check(bootEvidence.Partition=="boot"&&bootEvidence.HeaderVersion==4&&
+                    bootEvidence.Sections.Any(s=>s.Name=="kernel"&&s.Sha256==Convert.ToHexStringLower(SHA256.HashData("abc"u8)))&&
+                    bootEvidence.KernelReleaseStatus=="unknown","Boot evidence mismatch.");
             }
             Check(!Directory.EnumerateDirectories(builtDir,".final-diagnostics-*").Any(),"Final diagnostics temporary data leaked.");
             string rejectedZip=Path.Combine(output,"rejected.zip");
