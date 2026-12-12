@@ -156,10 +156,24 @@ public static class FirmwareCompatibility
                         if(p.Get(key) is string value)properties.Add((partition,key,value));
                     if(p.Conflicts.Count!=0||p.UnresolvedDirectives.Count!=0)Note("vndk",partition,path,"ambiguous-properties","Conflicts or imports; property observations are not authoritative.");
                 }
-                else if(basename.EndsWith(".ko",StringComparison.Ordinal))
+                else if(basename.EndsWith(".ko",StringComparison.Ordinal)||basename.EndsWith(".ko.gz",StringComparison.Ordinal))
                 {
                     if(modules.Count>=10000)throw new InvalidDataException("Module count limit exceeded.");
-                    using var stream=new MemoryStream(ReadEvidence(input,e,64*1024*1024),false);
+                    byte[] data=ReadEvidence(input,e,64*1024*1024);
+                    if(basename.EndsWith(".ko.gz",StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            int limit=(int)Math.Min(64L*1024*1024,recipe.MaxEvidenceBytes-used);
+                            using var compressed=new MemoryStream(data,false);
+                            using var gzip=new System.IO.Compression.GZipStream(compressed,System.IO.Compression.CompressionMode.Decompress);
+                            data=RamdiskEngine.ReadBounded(gzip,limit,token);
+                            used+=data.Length;
+                        }
+                        catch(Exception error) when(error is InvalidDataException or EndOfStreamException)
+                        {Note("kernel",partition,path,"compressed-module-unavailable","Gzip decode failed or evidence budget exhausted.");continue;}
+                    }
+                    using var stream=new MemoryStream(data,false);
                     var module=KernelModuleInspector.Read(stream,token);
                     string? release=module.Vermagic?.Split(' ',StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
                     string status=module.Machine!=183||module.Bits!=64?"architecture-mismatch":
@@ -168,7 +182,7 @@ public static class FirmwareCompatibility
                     modules.Add(new(partition,path,module,status));
                     if(status!="release-observed-match")Note("kernel",partition,path,status,"Expected caller-provided kernel release and ARM64 module metadata.");
                 }
-                else if(basename.EndsWith(".ko.gz",StringComparison.Ordinal)||basename.EndsWith(".ko.xz",StringComparison.Ordinal)||basename.EndsWith(".ko.zst",StringComparison.Ordinal))
+                else if(basename.EndsWith(".ko.xz",StringComparison.Ordinal)||basename.EndsWith(".ko.zst",StringComparison.Ordinal))
                     Note("kernel",partition,path,"compressed-module-unsupported","Module requires decompression before inspection.");
             }
             catch(Exception error) when(error is NotSupportedException or System.Text.DecoderFallbackException or XmlException)

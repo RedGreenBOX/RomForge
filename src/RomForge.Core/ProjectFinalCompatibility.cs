@@ -6,7 +6,7 @@ public sealed record ProjectFinalCompatibilityReport(string Status,string SuperS
     IReadOnlyList<FinalPartitionEvidence> Scanned,IReadOnlyList<string> NotScanned,
     CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled,
     IReadOnlyList<ReferenceBootObservation>? Boot=null,IReadOnlyList<FinalScanOmission>? Omissions=null,
-    IReadOnlyList<BootCompatibilityFinding>? BootFindings=null);
+    IReadOnlyList<BootCompatibilityFinding>? BootFindings=null,ProjectAdaptationAdviceReport? AdaptationAdvice=null);
 public sealed record FinalScanOmission(string Partition,string Reason);
 
 /// <summary>Static evidence from the actual logical filesystems inside a completed experimental Super.
@@ -160,8 +160,10 @@ public static class ProjectFinalCompatibility
             foreach(string name in plan.ImageOnlyPartitions)
                 omissions.Add(new(name,"reference boot structure only; not included in filesystem compatibility scan"));
             var omitted=omissions.Select(o=>o.Partition).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var bootFindings=BootContentEvidence.Compare(boot,evidence,report,token);
+            var advice=ProjectAdaptationAdvice.Generate(report,bootFindings,omissions,token);
             return new("STATIC_FINAL_IMAGE_REVIEW",pin,recipe.Slot,evidence.AsReadOnly(),omitted,report,false,false,
-                boot,omissions.AsReadOnly(),BootContentEvidence.Compare(boot,evidence,report,token));
+                boot,omissions.AsReadOnly(),bootFindings,advice);
         }
         finally{Directory.Delete(temporary,true);}
     }

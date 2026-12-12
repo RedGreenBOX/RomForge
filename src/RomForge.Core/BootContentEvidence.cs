@@ -8,7 +8,7 @@ public sealed record RamdiskMountEvidence(string Path,string Source,string Mount
 public sealed record RamdiskContentEvidence(string Section,string Status,string? Compression,int Entries,int InitScripts,
     int Services,IReadOnlyList<RamdiskMountEvidence> Mounts,IReadOnlyList<string> UnavailableFiles);
 public sealed record KernelContentEvidence(string Status,string? Release,string ConfigurationStatus,
-    IReadOnlyDictionary<string,string> Options);
+    IReadOnlyDictionary<string,string> Options,string Compression="none");
 public sealed record BootCompatibilityFinding(string Area,string Partition,string Path,string Status,string Detail);
 
 /// <summary>Bounded read-only content observations. Does not execute scripts or change security parameters.</summary>
@@ -66,13 +66,31 @@ public static class BootContentEvidence
     {
         const int limit=64*1024*1024;
         var options=new Dictionary<string,string>(StringComparer.Ordinal);
-        KernelContentEvidence Unknown(string status)=>new(status,null,"unknown",options);
-        if(section.Size<64||section.Size>limit)return Unknown("size-unavailable");
+        string compression="none";
+        KernelContentEvidence Unknown(string status)=>new(status,null,"unknown",options,compression);
+        if(section.Size<4||section.Size>limit)return Unknown("size-unavailable");
         using var buffer=new MemoryStream();
         BootImageReader.CopySection(image,section,buffer,limit,token);
         byte[] bytes=buffer.ToArray();
-        // Only a raw ARM64 Image header is accepted. Do not infer release from arbitrary compressed data.
-        if(!bytes.AsSpan(56,4).SequenceEqual("ARMd"u8))return Unknown("unsupported-kernel-format");
+        // Decode only recognized bounded formats; require the decoded ARM64 Image header.
+        try
+        {
+            if(bytes.AsSpan().StartsWith(new byte[]{0x1f,0x8b}))
+            {
+                compression="gzip";
+                using var input=new MemoryStream(bytes,false);
+                using var gzip=new GZipStream(input,CompressionMode.Decompress);
+                bytes=RamdiskEngine.ReadBounded(gzip,limit,token);
+            }
+            else if(Lz4LegacyFrame.IsLegacy(bytes))
+            {
+                compression="lz4-legacy";
+                bytes=Lz4LegacyFrame.Decode(bytes,limit,token);
+            }
+        }
+        catch(Exception e) when(e is InvalidDataException or NotSupportedException or EndOfStreamException)
+        {return Unknown("compressed-kernel-unavailable");}
+        if(bytes.Length<64||!bytes.AsSpan(56,4).SequenceEqual("ARMd"u8))return Unknown("unsupported-kernel-format");
         string? release=null;var banners=new HashSet<string>(StringComparer.Ordinal);
         int pos=0,occurrences=0;
         while(pos<bytes.Length)
@@ -117,7 +135,7 @@ public static class BootContentEvidence
             }
             else configStatus="ambiguous-or-over-budget";
         }
-        return new("raw-arm64-header-observed",release,configStatus,options);
+        return new(compression=="none"?"raw-arm64-header-observed":"decoded-arm64-header-observed",release,configStatus,options,compression);
     }
 
     public static IReadOnlyList<BootCompatibilityFinding> Compare(IReadOnlyList<ReferenceBootObservation> boot,

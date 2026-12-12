@@ -41,6 +41,20 @@ internal static class UniversalProjectChecks
                 var k=BootContentEvidence.ReadKernel(new MemoryStream(kernel),new("kernel",0,kernel.Length));
                 Check(k.Release=="6.6.1-test"&&k.ConfigurationStatus=="observed"&&
                     k.Options["CONFIG_EXT4_FS"]=="built-in"&&k.Options["CONFIG_EROFS_FS"]=="disabled","Kernel evidence mismatch.");
+                using var gzKernel=new MemoryStream();
+                using(var gzip=new System.IO.Compression.GZipStream(gzKernel,System.IO.Compression.CompressionLevel.Optimal,true))
+                    gzip.Write(kernel);
+                using var lzKernel=new MemoryStream();
+                Lz4LegacyFrame.Encode(kernel,lzKernel);
+                foreach(var pair in new[]{(Data:gzKernel.ToArray(),Format:"gzip"),(Data:lzKernel.ToArray(),Format:"lz4-legacy")})
+                {
+                    var decoded=BootContentEvidence.ReadKernel(new MemoryStream(pair.Data),new("kernel",0,pair.Data.Length));
+                    Check(decoded.Compression==pair.Format&&decoded.Release==k.Release&&
+                        decoded.Options["CONFIG_EXT4_FS"]=="built-in","Compressed kernel evidence mismatch.");
+                }
+                byte[] malformed=[0x1f,0x8b,0xff,0xff];
+                Check(BootContentEvidence.ReadKernel(new MemoryStream(malformed),new("kernel",0,malformed.Length)).Release==null,
+                    "Malformed kernel accepted.");
             }
             byte[] ramdisk=CpioArchive.Write([new("fstab.test",1,0x81a4,0,0,1,0,0,0,0,0,false,
                 "system /system ext4 ro logical,first_stage_mount,avb\n"u8.ToArray()),
@@ -166,6 +180,9 @@ internal static class UniversalProjectChecks
                     bootEvidence.Sections.Any(s=>s.Name=="kernel"&&s.Sha256==Convert.ToHexStringLower(SHA256.HashData("abc"u8)))&&
                     bootEvidence.KernelReleaseStatus=="unknown"&&bootEvidence.Ramdisks?.Single().Status=="unavailable","Boot evidence mismatch.");
                 Check(report.BootFindings?.Any(f=>f.Area=="kernel-filesystem"&&f.Status=="unknown")==true,"Unknown kernel support was not reported.");
+                Check(report.AdaptationAdvice?.Items.Any(f=>f.Code=="filesystem-support-unknown")==true&&
+                    report.AdaptationAdvice.Items.Any(f=>f.Code=="runtime-unverified")&&
+                    !report.AdaptationAdvice.FlashEnabled,"Adaptation advice missing.");
             }
             Check(!Directory.EnumerateDirectories(builtDir,".final-diagnostics-*").Any(),"Final diagnostics temporary data leaked.");
             string rejectedZip=Path.Combine(output,"rejected.zip");

@@ -98,3 +98,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add bounded ramdisk, first-stage mount and raw ARM64 kernel banner/config observations to final diagnostics; compare filesystem types and module release evidence. Synthetic tests added; CI pending.
 - [ ] Support additional kernel compression and ramdisk formats, confirm actual hardware ABI and validate device boot/runtime.
+
+- [x] Support bounded gzip/legacy-LZ4 ARM64 kernel evidence and gzip module metadata; add grouped evidence-based adaptation recommendations to final report. CI pending.
+- [ ] Extend supported compression and validate target kernel ABI, VINTF and runtime on actual firmware/device.
