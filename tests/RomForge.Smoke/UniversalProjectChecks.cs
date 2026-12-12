@@ -116,6 +116,30 @@ internal static class UniversalProjectChecks
             }
             catch(OperationCanceledException){}
             Check(!Directory.Exists(failed),"Canceled build published output.");
+            string zipPath=Path.Combine(output,"review.zip");
+            var exported=await ProjectReviewExport.ExportAsync(result,fullPlan,built,zipPath);
+            Check(exported.Manifest.IntegrityVerified&&!exported.Manifest.FlashEnabled&&!exported.Manifest.CompatibilityVerified&&
+                exported.Manifest.Partitions.Count==2&&exported.Manifest.Files.Count==2,"Review archive verdict mismatch.");
+            using(var zip=System.IO.Compression.ZipFile.OpenRead(zipPath))
+            {
+                Check(zip.Entries.Count==5&&zip.GetEntry("review/super.img")!=null&&zip.GetEntry("reference/boot.img")!=null&&
+                    zip.GetEntry("manifest.json")!=null&&zip.GetEntry("SHA256SUMS.txt")!=null,"Review archive entries missing.");
+                using var superEntry=zip.GetEntry("review/super.img")!.Open();
+                Check(Convert.ToHexStringLower(SHA256.HashData(superEntry))==built.SuperSha256,"Review archive Super hash mismatch.");
+            }
+            string rejectedZip=Path.Combine(output,"rejected.zip");
+            string builtImage=Path.Combine(builtDir,built.SuperFile);
+            byte[] pristine=File.ReadAllBytes(builtImage);byte[] damaged=(byte[])pristine.Clone();damaged[^1]^=1;
+            File.WriteAllBytes(builtImage,damaged);
+            await Reject(()=>ProjectReviewExport.ExportAsync(result,fullPlan,built,rejectedZip));
+            File.WriteAllBytes(builtImage,pristine);
+            try
+            {
+                await ProjectReviewExport.ExportAsync(result,fullPlan,built,rejectedZip,new CancellationToken(true));
+                throw new Exception("Canceled export accepted.");
+            }
+            catch(OperationCanceledException){}
+            Check(!File.Exists(rejectedZip)&&!Directory.EnumerateFiles(output,"*.partial").Any(),"Failed archive published output.");
             // Use isolated text ledgers to exercise review-only adaptation without changing source IMG.
             string systemWs=Path.Combine(workspaces.Directory,"system"),vendorWs=Path.Combine(workspaces.Directory,"vendor");
             string ReplaceText(string ws,string path,string content,out long bytes)

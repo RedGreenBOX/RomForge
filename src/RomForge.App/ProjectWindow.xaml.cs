@@ -18,6 +18,7 @@ public sealed partial class ProjectWindow : UserControl
     private ProjectWorkspaceSet? preparedWorkspaces;
     private ProjectSuperRecipePlan? superPlan;
     private bool superBuilt;
+    private PortPipelineResult? builtResult;
 
     private readonly Window owner;
     internal bool IsBusy=>operation.IsRunning||picking;
@@ -72,6 +73,8 @@ public sealed partial class ProjectWindow : UserControl
         PlanSuperButton.Visibility=preparedWorkspaces!=null?Visibility.Visible:Visibility.Collapsed;
         BuildSuperButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         BuildSuperButton.IsEnabled=idle&&superPlan!=null&&!superBuilt;
+        ExportButton.Visibility=builtResult!=null?Visibility.Visible:Visibility.Collapsed;
+        ExportButton.IsEnabled=idle&&superPlan!=null&&builtResult!=null;
         DiagnoseButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         DiagnoseButton.IsEnabled=idle&&superPlan!=null&&preparedWorkspaces!=null;
         AdaptButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
@@ -145,7 +148,7 @@ public sealed partial class ProjectWindow : UserControl
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
             AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";FirmwareArchive.Text=p.FirmwareArchive??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
-            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;executed=false;ShowStep(1);Status.Text="Проект открыт";
+            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;builtResult=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
@@ -164,7 +167,7 @@ public sealed partial class ProjectWindow : UserControl
     private void Back(object sender,RoutedEventArgs e)
     {
         if(operation.IsRunning||picking)return;
-        executed=false;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;
+        executed=false;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;builtResult=null;
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
@@ -223,7 +226,7 @@ public sealed partial class ProjectWindow : UserControl
             var file=await picker.PickSingleFileAsync();
             if(file==null||closed)return;
             string source=file.Path;
-            superPlan=null;superBuilt=false;
+            superPlan=null;superBuilt=false;builtResult=null;
             string root=stagedReview!.Directory;
             string recipePath=Path.Combine(root,"super-pipeline-"+Guid.NewGuid().ToString("N")[..8]+".json");
             using var work=operation.Begin();RefreshButtons();
@@ -359,7 +362,7 @@ public sealed partial class ProjectWindow : UserControl
                     }
                 })));
             if(closed)return;
-            superBuilt=true;
+            superBuilt=true;builtResult=result;
             ReviewSummary.Text="Экспериментальный Super: "+Path.Combine(result.Directory,result.SuperFile);
             Review.Text=ReportOutput.PreviewOnly(result);
             Status.Text=$"Сборка завершена: {result.Partitions.Count+1}/{count+1}. Не для прошивки.";
@@ -367,6 +370,32 @@ public sealed partial class ProjectWindow : UserControl
         catch(OperationCanceledException){if(!closed)Status.Text="Сборка отменена; рецепт сохранён.";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
+    private async void ExportReview(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||superPlan==null||builtResult==null||stagedReview==null)return;
+        var plan=superPlan;var built=builtResult;var review=stagedReview;
+        using var work=operation.Begin();RefreshButtons();
+        try
+        {
+            _=CurrentAnalysis();
+            string path=Path.Combine(review.Directory,"RomForge-review-"+Guid.NewGuid().ToString("N")[..8]+".zip");
+            Status.Text="Проверка итогового Super…";
+            var result=await work.RunAsync(token=>ProjectReviewExport.ExportAsync(review,plan,built,path,token,
+                (done,total,phase)=>DispatcherQueue.TryEnqueue(()=>
+                {
+                    if(!closed&&operation.IsRunning)
+                        Status.Text=$"Экспорт: {phase} · {done}/{total}, осталось {total-done}";
+                })));
+            if(closed)return;
+            ReviewSummary.Text="Экспериментальный ZIP: "+result.Archive;
+            Review.Text=ReportOutput.PreviewOnly(result);
+            Status.Text="Экспорт: 4/4. Целостность проверена. Не для прошивки.";
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Экспорт отменён.";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{work.Dispose();if(!closed)RefreshButtons();}
     }
 
     private async void Next(object sender,RoutedEventArgs e)

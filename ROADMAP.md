@@ -86,3 +86,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Connect existing static compatibility analyzers to project wizard, including reviewed patched inputs, evidence budgets, grouped findings, cancellation and persistent JSON report; new CI pending.
 - [ ] Validate final rebuilt images, full runtime compatibility and physical target behavior; integrate experimental export.
+
+- [x] Add independently verified experimental ZIP review export with all logical partition readback, preserved partition digests, reference images, manifest and checksums; synthetic tests added, CI pending.
+- [ ] Integrate final-image compatibility evidence and complete firmware composition; validate AVB, runtime and real devices. Review ZIP is not an installable ROM.
