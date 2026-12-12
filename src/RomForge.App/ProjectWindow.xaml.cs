@@ -72,6 +72,8 @@ public sealed partial class ProjectWindow : UserControl
         PlanSuperButton.Visibility=preparedWorkspaces!=null?Visibility.Visible:Visibility.Collapsed;
         BuildSuperButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         BuildSuperButton.IsEnabled=idle&&superPlan!=null&&!superBuilt;
+        DiagnoseButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
+        DiagnoseButton.IsEnabled=idle&&superPlan!=null&&preparedWorkspaces!=null;
         AdaptButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         AdaptButton.IsEnabled=idle&&superPlan!=null&&!superBuilt&&superPlan.Preview.Recipe.Partitions.All(j=>j.Patch==null);
         if(step==3&&stagedReview!=null&&!executed)NextButton.Content="Повторить подготовку рабочих областей";
@@ -287,6 +289,41 @@ public sealed partial class ProjectWindow : UserControl
         catch(OperationCanceledException){if(!closed)Status.Text="Адаптация отменена.";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
+    private async void DiagnoseProject(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||superPlan==null||preparedWorkspaces==null)return;
+        var plan=superPlan;var set=preparedWorkspaces;
+        using var work=operation.Begin();RefreshButtons();
+        try
+        {
+            var current=CurrentAnalysis();
+            string path=Path.Combine(stagedReview!.Directory,"compatibility-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            long evidence=Math.Min(current.Project.MaxBytes,256L*1024*1024);
+            long elf=Math.Min(current.Project.MaxBytes,512L*1024*1024);
+            Status.Text="Подготовка диагностики совместимости…";
+            var result=await work.Run(token=>
+            {
+                var report=ProjectCompatibility.Analyze(set,plan,elf,evidence,token,
+                    (done,total,phase)=>DispatcherQueue.TryEnqueue(()=>
+                    {
+                        if(!closed&&operation.IsRunning)
+                            Status.Text=$"Диагностика: {phase} · {done}/{total}, осталось {total-done}";
+                    }));
+                string summary=ReportOutput.PreviewOnly(new{path,report},token);
+                token.ThrowIfCancellationRequested();ProjectCompatibility.SaveReport(path,report);
+                return (Report:report,Summary:summary);
+            });
+            if(closed)return;
+            Review.Text=result.Summary;
+            var r=result.Report.Report;
+            ReviewSummary.Text=$"Диагностика: VINTF {r.VintfDocuments}, модули {r.ModuleFiles}, замечания {r.Findings.Count}. "+path;
+            Status.Text="Статический отчёт сохранён. Совместимость и загрузка не подтверждены.";
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Диагностика отменена.";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{work.Dispose();if(!closed)RefreshButtons();}
     }
 
     private async void BuildSuper(object sender,RoutedEventArgs e)

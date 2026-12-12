@@ -83,3 +83,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add conservative generic build.prop/fstab proposal preview, explicit recipe inclusion, pinned text patches and growth budget to the project wizard; synthetic patch integration checks added, CI pending.
 - [ ] Add broader role-aware compatibility evidence and reviewed adaptation rules for HAL/init/kernel/SELinux; verify on real device images.
+
+- [x] Connect existing static compatibility analyzers to project wizard, including reviewed patched inputs, evidence budgets, grouped findings, cancellation and persistent JSON report; new CI pending.
+- [ ] Validate final rebuilt images, full runtime compatibility and physical target behavior; integrate experimental export.

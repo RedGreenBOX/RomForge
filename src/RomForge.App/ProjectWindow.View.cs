@@ -13,7 +13,7 @@ public sealed partial class ProjectWindow
     private CheckBox AutoFirmware=null!,ExportWorkspaces=null!;
     private Grid SelectPage=null!,ReviewPage=null!;
     private ListView Candidates=null!;
-    private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!,PlanSuperButton=null!,BuildSuperButton=null!,AdaptButton=null!;
+    private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!,PlanSuperButton=null!,BuildSuperButton=null!,AdaptButton=null!,DiagnoseButton=null!;
     private ProgressRing Busy=null!;
 
     private static TextBlock Heading(string text,double size=18)=>new(){Text=text,FontSize=size,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
@@ -126,6 +126,8 @@ public sealed partial class ProjectWindow
         BuildSuperButton.Click+=BuildSuper;
         AdaptButton=new Button{Content="Предложить адаптацию build.prop и fstab…",Visibility=Visibility.Collapsed};
         AdaptButton.Click+=AdaptProject;reviewHeader.Children.Add(AdaptButton);
+        DiagnoseButton=new Button{Content="Проверить совместимость проекта…",Visibility=Visibility.Collapsed};
+        DiagnoseButton.Click+=DiagnoseProject;reviewHeader.Children.Add(DiagnoseButton);
         reviewHeader.Children.Add(BuildSuperButton);
         reviewHeader.Children.Add(Hint("Для рецепта выберите RAW Super целевого устройства. Неоднозначные слоты требуют ручной настройки."));
         RecipeFile=new TextBox{Header="Путь нового рецепта (.json)"};reviewHeader.Children.Add(More("Экспорт рецепта",RecipeFile));

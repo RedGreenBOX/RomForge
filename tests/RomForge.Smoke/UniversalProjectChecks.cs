@@ -160,6 +160,24 @@ internal static class UniversalProjectChecks
                 Check(!applied.FlashEnabled,"Patched workspace approved flashing.");
             }
             Check(adaptPlan.Preview.Recipe.Partitions.All(j=>j.Patch==null),"Original recipe modified.");
+            var diagnostic=ProjectCompatibility.Analyze(adaptedSet,adaptation.Plan,0,1024*1024);
+            Check(diagnostic.PatchedInputs&&diagnostic.Report.Workspaces==2&&!diagnostic.CompatibilityVerified&&
+                !diagnostic.FlashEnabled&&diagnostic.Report.Init!=null,"Patched compatibility review mismatch.");
+            Check(diagnostic.Report.Findings.Any(f=>f.Status=="coverage-incomplete")&&
+                diagnostic.Report.Findings.Any(f=>f.Status=="config-unknown"),"Missing evidence silently accepted.");
+            Check(!Directory.EnumerateDirectories(adaptedSet.Directory,".diagnostics-*").Any(),"Diagnostic copy leaked.");
+            string diagnosticPath=Path.Combine(output,"compatibility.json");
+            ProjectCompatibility.SaveReport(diagnosticPath,diagnostic);
+            Check(File.Exists(diagnosticPath),"Compatibility report missing.");
+            var originalDiagnostic=ProjectCompatibility.Analyze(adaptedSet,adaptPlan,0,1024*1024);
+            Check(!originalDiagnostic.PatchedInputs&&!originalDiagnostic.FlashEnabled,"Unpatched review mismatch.");
+            try
+            {
+                ProjectCompatibility.Analyze(adaptedSet,adaptPlan,0,1024*1024,new CancellationToken(true));
+                throw new Exception("Canceled diagnostics accepted.");
+            }
+            catch(OperationCanceledException){}
+            Check(!Directory.EnumerateDirectories(adaptedSet.Directory,".diagnostics-*").Any(),"Canceled diagnostic leaked.");
             await Reject(()=>Task.Run(()=>ProjectAdaptationPlanner.Generate(adaptedSet,adaptPlan,identity,sysBytes+venBytes)));
             Directory.Delete(workspaces.Directory,true);
             var limited=ProjectWorkspacePreparer.Prepare(result,result.Bytes);
