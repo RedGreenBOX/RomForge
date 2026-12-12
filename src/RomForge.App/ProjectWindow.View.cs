@@ -10,7 +10,7 @@ public sealed partial class ProjectWindow
     private ScrollViewer ConfigPage=null!;
     private TextBox ProjectName=null!,ProfilePath=null!,AdapterPath=null!,BasePath=null!,DonorPath=null!,StockPath=null!,
         FirmwarePin=null!,FirmwareArchive=null!,OutputPath=null!,MaxGiB=null!,ProjectFile=null!,Issues=null!,RecipeFile=null!,Review=null!;
-    private CheckBox AutoFirmware=null!;
+    private CheckBox AutoFirmware=null!,ExportWorkspaces=null!;
     private Grid SelectPage=null!,ReviewPage=null!;
     private ListView Candidates=null!;
     private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!;
@@ -118,6 +118,8 @@ public sealed partial class ProjectWindow
         var reviewHeader=new StackPanel{Spacing=8};
         ReviewSummary=Heading("Проверьте результат",18);reviewHeader.Children.Add(ReviewSummary);
         reviewHeader.Children.Add(Hint("Создаётся рабочий комплект образов для проверки. Он не разрешён к прошивке."));
+        ExportWorkspaces=new CheckBox{Content="Автоматически подготовить рабочие области EXT4/EROFS",IsChecked=true};reviewHeader.Children.Add(ExportWorkspaces);
+        reviewHeader.Children.Add(Hint("Лимит проекта включает IMG и содержимое рабочих областей; неполные метаданные отмечаются в отчёте."));
         RecipeFile=new TextBox{Header="Путь нового рецепта (.json)"};reviewHeader.Children.Add(More("Экспорт рецепта",RecipeFile));
         ReviewPage.Children.Add(PanelCard(reviewHeader));
         Review=DetailsBox();Review.MaxHeight=420;ScrollViewer.SetVerticalScrollBarVisibility(Review,ScrollBarVisibility.Auto);

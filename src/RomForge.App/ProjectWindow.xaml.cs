@@ -14,6 +14,7 @@ public sealed partial class ProjectWindow : UserControl
     private bool executed;
     private readonly UiOperation operation=new();
     private ProjectAnalysis? snapshot;
+    private PortExecutionResult? stagedReview;
 
     private readonly Window owner;
     internal bool IsBusy=>operation.IsRunning||picking;
@@ -51,7 +52,7 @@ public sealed partial class ProjectWindow : UserControl
         ReviewPage.Visibility=value==3?Visibility.Visible:Visibility.Collapsed;
         StepProgress.Value=value;
         StepTitle.Text=value switch{1=>"1 из 3 — Настройка проекта",2=>"2 из 3 — Выбор разделов",_=>"3 из 3 — Подготовка"};
-        NextButton.Content=value switch{1=>"Анализировать",2=>"Продолжить",_=>"Подготовить IMG"};
+        NextButton.Content=value switch{1=>"Анализировать",2=>"Продолжить",_=>stagedReview!=null?"Подготовить рабочие области":"Подготовить проект"};
         SaveRecipeButton.Visibility=value==3?Visibility.Visible:Visibility.Collapsed;
         RefreshButtons();
     }
@@ -63,6 +64,8 @@ public sealed partial class ProjectWindow : UserControl
         SaveRecipeButton.IsEnabled=idle&&step==3;
         CancelButton.IsEnabled=operation.CanCancel;Busy.IsActive=operation.IsRunning;
         ConfigPage.IsEnabled=idle;Candidates.IsEnabled=idle;RecipeFile.IsEnabled=idle;
+        ExportWorkspaces.IsEnabled=idle&&stagedReview==null;
+        if(step==3&&stagedReview!=null&&!executed)NextButton.Content="Повторить подготовку рабочих областей";
     }
     private async void Browse(object sender,RoutedEventArgs e)
     {
@@ -131,7 +134,7 @@ public sealed partial class ProjectWindow : UserControl
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
             AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";FirmwareArchive.Text=p.FirmwareArchive??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
-            ProjectFile.Text=file.Path;snapshot=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
+            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
@@ -150,7 +153,7 @@ public sealed partial class ProjectWindow : UserControl
     private void Back(object sender,RoutedEventArgs e)
     {
         if(operation.IsRunning||picking)return;
-        executed=false;
+        executed=false;stagedReview=null;
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
@@ -240,11 +243,39 @@ public sealed partial class ProjectWindow : UserControl
             }
             else
             {
-                var current=CurrentAnalysis();var selected=Selected();Status.Text=current.Project.AutoFirmware?"Поиск, загрузка FW и подготовка комплекта…":"Подготовка рабочего комплекта…";
-                var result=await cts.RunAsync(async token=>ReportOutput.PreviewOnly((await ProjectPlanner.ExecuteAsync(current,selected,token))!,token));
+                var current=CurrentAnalysis();var selected=Selected();
+                bool export=ExportWorkspaces.IsChecked==true;
+                if(stagedReview==null)
+                {
+                    Status.Text=current.Project.AutoFirmware?"Подготовка IMG и FW…":"Подготовка IMG…";
+                    stagedReview=await cts.RunAsync(token=>ProjectPlanner.ExecuteAsync(current,selected,token));
+                }
                 if(closed)return;
-                Review.Text=result;ReviewSummary.Text="Рабочий комплект подготовлен: "+current.Project.OutputDirectory;executed=true;
-                Status.Text="Рабочий комплект подготовлен. Не для прошивки.";
+                var prepared=stagedReview!;
+                ReviewSummary.Text="IMG подготовлены: "+prepared.Directory;
+                if(export)
+                {
+                    Status.Text="2/2: подготовка рабочих областей…";
+                    var set=await cts.Run(token=>ProjectWorkspacePreparer.Prepare(prepared,current.Project.MaxBytes,token,
+                        (done,total,name)=>DispatcherQueue.TryEnqueue(()=>
+                        {
+                            if(!closed&&operation.IsRunning&&!executed)
+                                Status.Text=$"2/2: {name} · сделано {done}/{total}, осталось {total-done}";
+                        })));
+                    if(closed)return;
+                    executed=true;
+                    Review.Text=ReportOutput.PreviewOnly(new{images=prepared,workspaces=set});
+                    int complete=set.Partitions.Count(x=>x.Status=="workspace-complete");
+                    int needsReview=set.Partitions.Count(x=>x.Status is "review-required" or "unsupported-filesystem");
+                    ReviewSummary.Text=$"IMG: {prepared.Partitions.Count}; рабочие области: {complete}; требуют проверки: {needsReview}. "+set.Directory;
+                    Status.Text="Подготовка завершена. Адаптация и сборка ещё не выполнены.";
+                }
+                else
+                {
+                    executed=true;
+                    Review.Text=ReportOutput.PreviewOnly(prepared);
+                    Status.Text="Рабочий комплект IMG подготовлен. Не для прошивки.";
+                }
             }
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}

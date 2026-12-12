@@ -71,3 +71,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 - [x] Extend vendor-neutral identity resolution, Android version parsing, sparse system metadata and single-device raw/sparse Super source import. Reject ambiguous slots and conflicting identity evidence; add synthetic regression fixtures (CI pending).
 
 - [x] Align automatic partition eligibility with executor format checks and register a full generic project analysis/save/prepare/hash verification regression test. Execution pending CI.
+
+- [x] Connect the project wizard's review IMG stage to automatic metadata-aware EXT4/EROFS workspace export, SHA-256 verification, aggregate content budget and per-partition report. Synthetic regression cases added; new CI and interactive review pending.
+- [ ] Connect prepared workspaces to reviewed native Super build recipes and end-to-end execution with explicit target layout; validate real images and adaptation separately.

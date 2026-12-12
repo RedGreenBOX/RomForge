@@ -47,6 +47,31 @@ internal static class UniversalProjectChecks
             foreach(var p in result.Partitions)
                 Check(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(output,p.File))))==p.Sha256,"Staged hash mismatch.");
             Check(File.Exists(Path.Combine(output,"port-manifest.json")),"Review manifest missing.");
+            var workspaces=ProjectWorkspacePreparer.Prepare(result,project.MaxBytes);
+            Check(!workspaces.FlashEnabled&&workspaces.Partitions.Count==3,"Workspace set mismatch.");
+            Check(workspaces.Partitions.Count(x=>x.Status=="workspace-complete")==2&&
+                workspaces.Partitions.Single(x=>x.Partition=="boot").Status=="image-only","Workspace classification mismatch.");
+            Check(File.Exists(Path.Combine(output,"workspaces","workspace-set.json")),"Workspace report missing.");
+            foreach(var row in workspaces.Partitions.Where(x=>x.Workspace!=null))
+            {
+                string manifest=Path.Combine(workspaces.Directory,row.Workspace!,"workspace.json");
+                Check(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(manifest)))==row.ManifestSha256,"Workspace manifest hash mismatch.");
+            }
+            Directory.Delete(workspaces.Directory,true);
+            var limited=ProjectWorkspacePreparer.Prepare(result,result.Bytes);
+            Check(limited.ContentBytes==0&&limited.Partitions.Count(x=>x.Status=="review-required")==2,"Workspace budget not enforced.");
+            Directory.Delete(limited.Directory,true);
+            try
+            {
+                ProjectWorkspacePreparer.Prepare(result,project.MaxBytes,new CancellationToken(true));
+                throw new Exception("Canceled workspace export accepted.");
+            }
+            catch(OperationCanceledException){}
+            Check(!Directory.Exists(workspaces.Directory),"Canceled export published output.");
+            string stagedSystem=Path.Combine(output,result.Partitions.Single(x=>x.Partition=="system").File);
+            File.AppendAllText(stagedSystem,"changed");
+            await Reject(()=>Task.Run(()=>ProjectWorkspacePreparer.Prepare(result,project.MaxBytes)));
+            Check(!Directory.Exists(workspaces.Directory)&&!Directory.EnumerateDirectories(output,".romforge-workspaces-*").Any(),"Failed export published output.");
             File.WriteAllBytes(Path.Combine(d,"system.img"),boot);
             var broken=await ProjectPlanner.AnalyzeAsync(project with{OutputDirectory=Path.Combine(root.FullName,"broken")});
             Check(!ProjectPlanner.CanPrepare(broken)&&broken.Analysis.Issues.Any(x=>x.Code=="required-image"),"Invalid mandatory image not blocked.");
