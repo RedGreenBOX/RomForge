@@ -109,7 +109,7 @@ public static class ProjectReviewExport
             "Static integrity readback does not establish hardware or runtime compatibility.",
             "AVB chain, kernel, first-stage mounts, SELinux and device testing remain unverified.",
             "Reference images are unchanged, not rebuilt; stock firmware and flashing tools are excluded.",
-            includeFinalDiagnostics?"Final static diagnostics cover only the explicitly rebuilt logical partitions; omitted partitions and runtime checks remain unverified.":
+            includeFinalDiagnostics?"Final static diagnostics cover rebuilt and supported unambiguous unchanged OS partitions; reference boot structure is observed separately. Omitted partitions, kernel release/configuration and runtime checks remain unverified.":
                 "Final static diagnostics not included; only integrity verification performed."
         };
         var manifest=new ProjectExportManifest(1,"EXPERIMENTAL_REVIEW_ARCHIVE",review.Codename,sourceHash,

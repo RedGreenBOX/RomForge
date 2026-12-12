@@ -1,14 +1,15 @@
 namespace RomForge.Core;
 
 public sealed record FinalPartitionEvidence(string Partition,string Role,long ImageBytes,string ImageSha256,
-    long ContentBytes,int Entries,bool TraversalComplete,int IncompleteEntries);
+    long ContentBytes,int Entries,bool TraversalComplete,int IncompleteEntries,bool Rebuilt=true);
 public sealed record ProjectFinalCompatibilityReport(string Status,string SuperSha256,uint Slot,
     IReadOnlyList<FinalPartitionEvidence> Scanned,IReadOnlyList<string> NotScanned,
     CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled,
-    IReadOnlyList<ReferenceBootObservation>? Boot=null);
+    IReadOnlyList<ReferenceBootObservation>? Boot=null,IReadOnlyList<FinalScanOmission>? Omissions=null);
+public sealed record FinalScanOmission(string Partition,string Reason);
 
 /// <summary>Static evidence from the actual logical filesystems inside a completed experimental Super.
-/// Only explicitly mapped rebuilt partitions are examined. No runtime or flashing approval.</summary>
+/// Rebuilt and supported unambiguous unchanged OS partitions are examined. No runtime or flashing approval.</summary>
 public static class ProjectFinalCompatibility
 {
     public static async Task<ProjectFinalCompatibilityReport> AnalyzeAsync(PortExecutionResult review,
@@ -85,15 +86,81 @@ public static class ProjectFinalCompatibility
                 evidence.Add(new(name,role,expected.ImageBytes,digest,manifest.ContentBytes,manifest.Entries.Count,
                     manifest.TraversalComplete,incomplete));
             }
-            progress?.Invoke(evidence.Count,recipe.Partitions.Count+1,"final-static-analysis");
+            var omissions=new List<FinalScanOmission>();
+            string originalSuper=Path.GetFullPath(plan.SourceSuper);
+            ImageWorkspace.Ordinary(originalSuper);
+            using var originalStream=new FileStream(originalSuper,FileMode.Open,FileAccess.Read,FileShare.Read);
+            string sourcePin=SuperBuildRecipe.Digest(recipe.SourceSha256);
+            if(originalStream.Length>recipe.MaxSuperBytes||PipelinePaths.HashStream(originalStream,token)!=sourcePin)
+                throw new InvalidDataException("Original Super digest mismatch.");
+            var originalMetadata=SuperMetadataReader.Read(originalStream,recipe.Slot);
+            if(originalMetadata.BackupUsed||originalMetadata.Geometry.BackupUsed)
+                throw new InvalidDataException("Degraded original Super metadata.");
+            string Canonical(string name)=>name.EndsWith("_a",StringComparison.Ordinal)||name.EndsWith("_b",StringComparison.Ordinal)?name[..^2]:name;
+            foreach(var part in metadata.Partitions.Where(p=>!selected.Contains(p.Name)))
+            {
+                token.ThrowIfCancellationRequested();
+                string name=part.Name,canonical=Canonical(name);
+                string? role=canonical switch
+                {
+                    "system" or "system_ext" or "product" or "system_dlkm"=>"framework",
+                    "vendor" or "odm" or "vendor_dlkm" or "odm_dlkm"=>"device",
+                    _=>null
+                };
+                if(part.SizeBytes==0||role==null||metadata.Partitions.Count(p=>p.SizeBytes>0&&Canonical(p.Name)==canonical)!=1)
+                {omissions.Add(new(name,"empty, unknown role or ambiguous slot"));continue;}
+                if(inputs.Count>=16||part.SizeBytes>(ulong)Math.Max(0,recipe.MaxSuperBytes-exported))
+                {omissions.Add(new(name,"diagnostic workspace or byte budget"));continue;}
+                var originalPart=originalMetadata.Partitions.SingleOrDefault(p=>p.Name==name);
+                if(originalPart==null||originalPart.SizeBytes!=part.SizeBytes)
+                    throw new InvalidDataException("Unchanged partition size mismatch: "+name);
+                using var hash=System.Security.Cryptography.SHA256.Create();
+                await using(var sink=new System.Security.Cryptography.CryptoStream(Stream.Null,hash,System.Security.Cryptography.CryptoStreamMode.Write,true))
+                {
+                    await SuperPartitionExtractor.CopyAsync(originalStream,originalPart,sink,token);
+                    await sink.FlushFinalBlockAsync(token);
+                }
+                string expected=Convert.ToHexStringLower(hash.Hash!);
+                string extracted=Path.Combine(temporary,name+".img");
+                await using(var file=new FileStream(extracted,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    await SuperPartitionExtractor.CopyAsync(source,part,file,token);
+                string digest=PipelinePaths.Hash(extracted,token);
+                if(digest!=expected)throw new InvalidDataException("Unchanged logical partition digest mismatch: "+name);
+                string workspace=Path.Combine(temporary,name);
+                try
+                {
+                    var kind=await ImageProbe.IdentifyFileAsync(extracted,token);
+                    if(kind is not (ImageKind.Ext4 or ImageKind.Erofs))
+                    {omissions.Add(new(name,"unsupported filesystem"));continue;}
+                    WorkspaceManifest manifest;
+                    using(var input=File.OpenRead(extracted))
+                        manifest=ImageWorkspace.Export(input,workspace,recipe.MaxSuperBytes-exported,token);
+                    exported=checked(exported+manifest.ContentBytes);
+                    int incomplete=manifest.Entries.Count(e=>e.XattrStatus!="read"||e.Xattrs==null||
+                        (e.Node.Type switch{0x4000=>e.ContentStatus!="directory",0x8000=>e.ContentStatus!="exported",
+                            0xa000=>e.ContentStatus!="link-recorded",_=>true}));
+                    inputs.Add(new(name,role,workspace,PipelinePaths.Hash(Path.Combine(workspace,"workspace.json"),token)));
+                    evidence.Add(new(name,role,checked((long)part.SizeBytes),digest,manifest.ContentBytes,
+                        manifest.Entries.Count,manifest.TraversalComplete,incomplete,false));
+                }
+                catch(NotSupportedException)
+                {omissions.Add(new(name,"filesystem reader does not support observed features"));}
+                finally{File.Delete(extracted);}
+            }
+            originalStream.Position=0;
+            if(PipelinePaths.HashStream(originalStream,token)!=sourcePin)
+                throw new InvalidDataException("Original Super changed during analysis.");
+            progress?.Invoke(recipe.Partitions.Count,recipe.Partitions.Count+1,"final-static-analysis");
             var report=FirmwareCompatibility.Analyze(new(1,inputs,maxElfBytes,maxEvidenceBytes,null,null,null,false,true),token);
             source.Position=0;
             if(source.Length!=built.SuperBytes||PipelinePaths.HashStream(source,token)!=pin)
                 throw new InvalidDataException("Final Super changed during analysis.");
-            var omitted=metadata.Partitions.Where(p=>!selected.Contains(p.Name)).Select(p=>p.Name)
-                .Concat(plan.ImageOnlyPartitions).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             var boot=ProjectBootEvidence.Analyze(review,plan.ImageOnlyPartitions,token);
-            return new("STATIC_FINAL_IMAGE_REVIEW",pin,recipe.Slot,evidence.AsReadOnly(),omitted,report,false,false,boot);
+            foreach(string name in plan.ImageOnlyPartitions)
+                omissions.Add(new(name,"reference boot structure only; not included in filesystem compatibility scan"));
+            var omitted=omissions.Select(o=>o.Partition).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            return new("STATIC_FINAL_IMAGE_REVIEW",pin,recipe.Slot,evidence.AsReadOnly(),omitted,report,false,false,
+                boot,omissions.AsReadOnly());
         }
         finally{Directory.Delete(temporary,true);}
     }

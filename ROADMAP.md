@@ -92,3 +92,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add static compatibility evidence extracted directly from final rebuilt Super, bind report to image digests, include coverage and report in the review ZIP; synthetic regression added, CI pending.
 - [ ] Extend evidence to untouched logical partitions and boot/runtime/AVB; retain explicit unknowns and device validation.
+
+- [x] Extend final review with digest-verified unchanged standard OS partitions and reference boot/DTBO structure, section digests and omission reasons; synthetic coverage added, CI pending.
+- [ ] Establish pinned kernel configuration/release and deeper first-stage mount evidence, complete hardware compatibility and physical testing.

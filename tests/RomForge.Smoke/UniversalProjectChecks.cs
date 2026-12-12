@@ -88,12 +88,14 @@ internal static class UniversalProjectChecks
             var template=metadata with
             {
                 Devices=[metadata.Devices[0] with{SizeBytes=capacity}],
-                Groups=[metadata.Groups[0] with{MaximumBytes=capacity-20480,UsedBytes=2*partBytes}],
+                Groups=[metadata.Groups[0] with{MaximumBytes=capacity-20480,UsedBytes=3*partBytes}],
                 Partitions=[metadata.Partitions[0] with{SizeBytes=partBytes,Extents=[new(partBytes/512,0,40,0)]},
-                    new SuperPartition("vendor_a","test",1,partBytes,[new(partBytes/512,0,40+partBytes/512,0)])]
+                    new SuperPartition("vendor_a","test",1,partBytes,[new(partBytes/512,0,40+partBytes/512,0)]),
+                    new SuperPartition("product_a","test",1,partBytes,[new(partBytes/512,0,40+2*partBytes/512,0)])]
             };
             byte[] slot=SuperMetadataWriter.Encode(template);
             for(int i=0;i<4;i++)slot.CopyTo(full,12288+i*1024);
+            fs.CopyTo(full,40*512+2*partBytes);
             File.WriteAllBytes(fullSuper,full);
             var fullPlan=await ProjectSuperRecipePlanner.GenerateAsync(workspaces,fullSuper,project.MaxBytes);
             string builtDir=Path.Combine(output,"built-super");
@@ -119,7 +121,7 @@ internal static class UniversalProjectChecks
             string zipPath=Path.Combine(output,"review.zip");
             var exported=await ProjectReviewExport.ExportAsync(result,fullPlan,built,zipPath);
             Check(exported.Manifest.IntegrityVerified&&!exported.Manifest.FlashEnabled&&!exported.Manifest.CompatibilityVerified&&
-                exported.Manifest.Partitions.Count==2&&exported.Manifest.Files.Count==2,"Review archive verdict mismatch.");
+                exported.Manifest.Partitions.Count==3&&exported.Manifest.Files.Count==2,"Review archive verdict mismatch.");
             using(var zip=System.IO.Compression.ZipFile.OpenRead(zipPath))
             {
                 Check(zip.Entries.Count==5&&zip.GetEntry("review/super.img")!=null&&zip.GetEntry("reference/boot.img")!=null&&
@@ -136,8 +138,9 @@ internal static class UniversalProjectChecks
                 using var input=reportEntry.Open();
                 var report=System.Text.Json.JsonSerializer.Deserialize<ProjectFinalCompatibilityReport>(input,
                     new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
-                Check(report.SuperSha256==built.SuperSha256&&report.Scanned.Count==2&&report.NotScanned.Contains("boot")&&
-                    report.Report.Workspaces==2&&!report.CompatibilityVerified&&!report.FlashEnabled,"Final diagnostic provenance mismatch.");
+                Check(report.SuperSha256==built.SuperSha256&&report.Scanned.Count==3&&report.NotScanned.Contains("boot")&&
+                    !report.Scanned.Single(p=>p.Partition=="product_a").Rebuilt&&
+                    report.Report.Workspaces==3&&!report.CompatibilityVerified&&!report.FlashEnabled,"Final diagnostic provenance mismatch.");
                 var bootEvidence=report.Boot?.Single()??throw new Exception("Missing reference boot evidence.");
                 Check(bootEvidence.Partition=="boot"&&bootEvidence.HeaderVersion==4&&
                     bootEvidence.Sections.Any(s=>s.Name=="kernel"&&s.Sha256==Convert.ToHexStringLower(SHA256.HashData("abc"u8)))&&
