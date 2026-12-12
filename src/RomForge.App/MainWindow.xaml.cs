@@ -69,7 +69,7 @@ public sealed partial class MainWindow : Window
         };
         Closed+=(_,_)=>{closed=true;ClearReport();operation.Cancel();wizard?.Shutdown();tools?.Shutdown();pipeline?.Shutdown();recipeEditor?.Shutdown();};
     }
-    internal void RunUiSmoke()
+    internal async Task RunUiSmokeAsync()
     {
         StartupDiagnostics.Write("Testing all operation forms");
         var visited=new HashSet<int>();
@@ -87,11 +87,12 @@ public sealed partial class MainWindow : Window
         if(!visited.SetEquals(expectedIds))throw new InvalidOperationException("Missing operation forms: "+string.Join(",",expectedIds.Except(visited)));
         Navigation.SelectedIndex=1;
         Category.SelectedIndex=0;
-        ToolSearch.Text="__no_such_operation__";
-        if(Operation.Items.Count!=0||RunButton.IsEnabled)throw new InvalidOperationException("Empty tool search failed.");
-        ToolSearch.Text="Super";
-        if(Operation.Items.Count==0||Operation.Items.OfType<ComboBoxItem>().Any(item=>!((string)item.Content).Contains("Super",StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Tool search failed.");
-        ToolSearch.Text="";
+        // TextChanged can be delivered asynchronously by WinUI after setting Text.
+        // Yield to the dispatcher and verify the actual event-driven result.
+        await CheckSearchAsync("__no_such_operation__",()=>Operation.Items.Count==0&&!RunButton.IsEnabled);
+        await CheckSearchAsync("Super",()=>Operation.Items.Count>0&&RunButton.IsEnabled&&
+            Operation.Items.OfType<ComboBoxItem>().All(item=>((string)item.Content).Contains("Super",StringComparison.OrdinalIgnoreCase)));
+        await CheckSearchAsync("",()=>Operation.Items.Count==expectedIds.Count&&RunButton.IsEnabled);
         Operation.SelectedIndex=0;
         foreach(int index in new[]{0,2,3,4,1,0})
         {
@@ -100,6 +101,18 @@ public sealed partial class MainWindow : Window
             if(activePage!=expected)throw new InvalidOperationException("Navigation failed: "+expected+" / "+NavigationStatus.Text);
         }
         StartupDiagnostics.Write("UI navigation and operation forms passed: "+visited.Count+"/59");
+    }
+    private async Task CheckSearchAsync(string query,Func<bool> expected)
+    {
+        ToolSearch.Text=query;
+        var started=System.Diagnostics.Stopwatch.GetTimestamp();
+        while(!expected())
+        {
+            if(closed||System.Diagnostics.Stopwatch.GetElapsedTime(started)>TimeSpan.FromSeconds(4))
+                throw new InvalidOperationException($"Tool search '{query}' failed: count={Operation.Items.Count}; selected={SelectedKind}; run={RunButton.IsEnabled}.");
+            await Task.Delay(25);
+        }
+        StartupDiagnostics.Write($"UI search passed: '{query}', {Operation.Items.Count} operation(s)");
     }
     private bool PageBusy()=>activePage switch
     {
@@ -248,6 +261,9 @@ public sealed partial class MainWindow : Window
         if(n<0)
         {
             previousOperation=-1;
+            ClearReport();Report.Text="";SummaryList.Children.Clear();
+            TechnicalDetails.Visibility=Visibility.Collapsed;SaveReportButton.IsEnabled=false;
+            ResultMessage.Text="Выберите инструмент.";
             SourceRow.Visibility=RecipeRow.Visibility=DestinationRow.Visibility=LimitsRow.Visibility=
                 AdvancedFields.Visibility=EditRecipeButton.Visibility=Visibility.Collapsed;
             OperationHint.Text="Ничего не найдено. Измените запрос или выберите другую категорию.";

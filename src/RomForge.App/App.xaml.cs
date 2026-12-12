@@ -51,21 +51,24 @@ public partial class App : Application
         if(hwnd==0) throw new InvalidOperationException("Main window HWND is missing");
         StartupDiagnostics.Write("SMOKE HWND="+hwnd.ToInt64());
         int ticks=0;
+        bool smokeStarted=false,smokePassed=false;
         smokeTimer=main.DispatcherQueue.CreateTimer();
         smokeTimer.Interval=TimeSpan.FromMilliseconds(500);
         smokeTimer.IsRepeating=true;
-        smokeTimer.Tick+=(_,_) =>
+        smokeTimer.Tick+=async (_,_) =>
         {
             if(main.Content is FrameworkElement root && root.IsLoaded && root.ActualWidth>0 && root.ActualHeight>0)
             {
                 ticks++;
                 StartupDiagnostics.Write("SMOKE UI heartbeat "+ticks);
-                if(ticks==4)
+                if(ticks>=4&&!smokeStarted)
                 {
-                    try { main.RunUiSmoke(); }
+                    smokeStarted=true;
+                    try { await main.RunUiSmokeAsync(); smokePassed=true; }
                     catch(Exception error) { StartupDiagnostics.Fatal("UI smoke navigation",error); }
                 }
-                if(ticks>=12) { smokeTimer?.Stop(); StartupDiagnostics.Write("SMOKE UI ready"); }
+                if(ticks>=12&&smokePassed&&smokeTimer?.IsRunning==true)
+                { smokeTimer.Stop(); StartupDiagnostics.Write("SMOKE UI ready"); }
             }
         };
         main.Closed+=(_,_)=>{smokeTimer?.Stop();StartupDiagnostics.Write("SMOKE window closed");};
