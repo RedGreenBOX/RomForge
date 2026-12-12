@@ -116,6 +116,51 @@ internal static class UniversalProjectChecks
             }
             catch(OperationCanceledException){}
             Check(!Directory.Exists(failed),"Canceled build published output.");
+            // Use isolated text ledgers to exercise review-only adaptation without changing source IMG.
+            string systemWs=Path.Combine(workspaces.Directory,"system"),vendorWs=Path.Combine(workspaces.Directory,"vendor");
+            string ReplaceText(string ws,string path,string content,out long bytes)
+            {
+                var m=ImageWorkspace.ReadManifest(ws);
+                var old=m.Entries.Single(e=>e.Path=="/build.prop");
+                byte[] data=System.Text.Encoding.UTF8.GetBytes(content);
+                File.WriteAllBytes(Path.Combine(ws,"blobs",old.Blob!),data);
+                var entries=m.Entries.Select(e=>e.Path==old.Path?e with{Path=path,
+                    Node=e.Node with{Name=path.Split('/').Last(),Size=(ulong)data.Length},
+                    Sha256=Convert.ToHexStringLower(SHA256.HashData(data))}:e).ToArray();
+                if(path.StartsWith("/etc/",StringComparison.Ordinal))
+                    entries=entries.Append(new WorkspaceEntry("/etc",new VirtualNode("etc",999,0x41ed,0,0,0),null,null,null,[],"directory","read")).ToArray();
+                bytes=m.ContentBytes-(long)old.Node.Size+data.Length;
+                string manifest=Path.Combine(ws,"workspace.json");
+                File.WriteAllText(manifest,System.Text.Json.JsonSerializer.Serialize(m with{Entries=entries,ContentBytes=bytes},
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+                return Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(manifest)));
+            }
+            string propText="ro.product.model=Donor\nro.build.fingerprint=unchanged\n";
+            string sysPin=ReplaceText(systemWs,"/build.prop",propText,out long sysBytes);
+            string fstabText="system /system ext4 ro,noatime logical,avb\n";
+            string venPin=ReplaceText(vendorWs,"/etc/fstab.test",fstabText,out long venBytes);
+            var adaptedSet=workspaces with{ContentBytes=sysBytes+venBytes,Partitions=workspaces.Partitions.Select(r=>
+                r.Partition=="system"?r with{ContentBytes=sysBytes,ManifestSha256=sysPin}:
+                r.Partition=="vendor"?r with{ContentBytes=venBytes,ManifestSha256=venPin}:r).ToArray()};
+            var adaptPlan=await ProjectSuperRecipePlanner.GenerateAsync(adaptedSet,fullSuper,project.MaxBytes);
+            var identity=BuildPropertyReader.Read(new StringReader("ro.product.model=Target longer name\n"));
+            var adaptation=ProjectAdaptationPlanner.Generate(adaptedSet,adaptPlan,identity,project.MaxBytes);
+            Check(adaptation.Changes==2&&adaptation.Files==2&&!adaptation.FlashEnabled&&!adaptation.CompatibilityVerified,
+                "Adaptation proposal mismatch.");
+            foreach(var job in adaptation.Plan.Preview.Recipe.Partitions)
+            {
+                var patch=job.Patch??throw new Exception("Missing reviewed patch.");
+                string patchedDir=Path.Combine(output,"patched-"+job.Partition);
+                var applied=WorkspacePatchExecutor.Apply(job.Workspace,patchedDir,patch);
+                var edited=patch.Edits.Single();
+                var ledger=ImageWorkspace.ReadManifest(patchedDir);
+                string updated=File.ReadAllText(Path.Combine(patchedDir,"blobs",ledger.Entries.Single(e=>e.Path==edited.Path).Blob!));
+                Check(job.Partition=="system_a"?updated=="ro.product.model=Target longer name\nro.build.fingerprint=unchanged\n":
+                    updated=="system /system erofs ro,noatime logical,avb\n","Text adaptation changed unexpected data.");
+                Check(!applied.FlashEnabled,"Patched workspace approved flashing.");
+            }
+            Check(adaptPlan.Preview.Recipe.Partitions.All(j=>j.Patch==null),"Original recipe modified.");
+            await Reject(()=>Task.Run(()=>ProjectAdaptationPlanner.Generate(adaptedSet,adaptPlan,identity,sysBytes+venBytes)));
             Directory.Delete(workspaces.Directory,true);
             var limited=ProjectWorkspacePreparer.Prepare(result,result.Bytes);
             Check(limited.ContentBytes==0&&limited.Partitions.Count(x=>x.Status=="review-required")==2,"Workspace budget not enforced.");

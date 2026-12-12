@@ -72,6 +72,8 @@ public sealed partial class ProjectWindow : UserControl
         PlanSuperButton.Visibility=preparedWorkspaces!=null?Visibility.Visible:Visibility.Collapsed;
         BuildSuperButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         BuildSuperButton.IsEnabled=idle&&superPlan!=null&&!superBuilt;
+        AdaptButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
+        AdaptButton.IsEnabled=idle&&superPlan!=null&&!superBuilt&&superPlan.Preview.Recipe.Partitions.All(j=>j.Patch==null);
         if(step==3&&stagedReview!=null&&!executed)NextButton.Content="Повторить подготовку рабочих областей";
     }
     private async void Browse(object sender,RoutedEventArgs e)
@@ -243,6 +245,50 @@ public sealed partial class ProjectWindow : UserControl
         finally{picking=false;if(!closed)RefreshButtons();}
     }
 
+    private async void AdaptProject(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||superPlan==null||preparedWorkspaces==null||superBuilt)return;
+        var plan=superPlan;var set=preparedWorkspaces;
+        picking=true;RefreshButtons();
+        try
+        {
+            var current=CurrentAnalysis();
+            var identity=current.Analysis.Sources.Single(x=>x.Role=="base").Properties;
+            ProjectAdaptationPreview preview;
+            using(var work=operation.Begin())
+            {
+                RefreshButtons();Status.Text="Анализ build.prop и fstab…";
+                preview=await work.Run(token=>ProjectAdaptationPlanner.Generate(set,plan,identity,current.Project.MaxBytes,token));
+            }
+            if(closed)return;
+            RefreshButtons();
+            Review.Text=ReportOutput.PreviewOnly(preview);
+            ReviewSummary.Text=$"Адаптация: файлов {preview.Files}, изменений {preview.Changes}. Совместимость не подтверждена.";
+            if(preview.Changes==0)
+            {Status.Text="Нет однозначных изменений. Проверьте отчёт.";return;}
+            var content=new ScrollViewer{MaxHeight=360,Content=new TextBlock{TextWrapping=TextWrapping.Wrap,
+                Text=string.Join("\n",preview.Findings.Select(f=>$"{f.Partition}: {f.Path}\n{f.Message}"))}};
+            var dialog=new ContentDialog{Title="Включить предложенные изменения?",Content=content,
+                PrimaryButtonText="Включить в рецепт",CloseButtonText="Оставить исходный рецепт",XamlRoot=XamlRoot};
+            if(await dialog.ShowAsync()!=ContentDialogResult.Primary||closed)
+            {if(!closed)Status.Text="Исходный рецепт сохранён без изменений.";return;}
+            string path=Path.Combine(stagedReview!.Directory,"adapted-pipeline-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            using(var work=operation.Begin())
+            {
+                RefreshButtons();
+                await work.Run(token=>{token.ThrowIfCancellationRequested();
+                    PipelineRecipeGenerator.SaveRecipe(path,preview.Plan.Preview);return true;});
+            }
+            if(closed)return;
+            superPlan=preview.Plan;
+            ReviewSummary.Text="Рецепт с проверяемыми патчами: "+path;
+            Status.Text="Патчи включены в рецепт. Исходные образы не изменены.";
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Адаптация отменена.";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
     private async void BuildSuper(object sender,RoutedEventArgs e)
     {
         if(closed||operation.IsRunning||picking||superPlan==null||superBuilt)return;
@@ -260,7 +306,7 @@ public sealed partial class ProjectWindow : UserControl
                 Content=new TextBlock{TextWrapping=TextWrapping.Wrap,Text=
                     $"Разделов: {count} ({names}).\nИсточник: {plan.SourceSuper}\nРезультат: {output}\n"+
                     "Будут пересобраны выбранные файловые системы и создан новый Super. "+
-                    "Boot, адаптация оборудования и AVB не включены. Не для прошивки."},
+                    "Будут применены только включённые в рецепт текстовые патчи. Boot, аппаратная адаптация и AVB не включены. Не для прошивки."},
                 PrimaryButtonText="Собрать",CloseButtonText="Отмена",XamlRoot=XamlRoot
             };
             if(await dialog.ShowAsync()!=ContentDialogResult.Primary||closed)return;

@@ -80,3 +80,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Connect the reviewed project Super recipe to direct experimental execution, confirmation, per-stage progress, cancellation and result reporting; add end-to-end synthetic build regression cases. CI and interactive review pending.
 - [ ] Integrate reviewed adaptation changes and comprehensive final validation/export before physical testing.
+
+- [x] Add conservative generic build.prop/fstab proposal preview, explicit recipe inclusion, pinned text patches and growth budget to the project wizard; synthetic patch integration checks added, CI pending.
+- [ ] Add broader role-aware compatibility evidence and reviewed adaptation rules for HAL/init/kernel/SELinux; verify on real device images.
