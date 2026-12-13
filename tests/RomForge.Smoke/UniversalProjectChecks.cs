@@ -81,6 +81,21 @@ internal static class UniversalProjectChecks
             foreach(var p in result.Partitions)
                 Check(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(output,p.File))))==p.Sha256,"Staged hash mismatch.");
             Check(File.Exists(Path.Combine(output,"port-manifest.json")),"Review manifest missing.");
+            string compareBase=Path.Combine(b,"system.img");
+            File.WriteAllBytes(compareBase,VirtualImageChecks.Erofs((byte)'c'));
+            try
+            {
+                var pairSnapshot=await ProjectPlanner.AnalyzeAsync(project);
+                var components=ProjectComponentComparison.Analyze(pairSnapshot,project.MaxBytes);
+                Check(components.PairedPartitions==1&&!components.CompatibilityVerified&&!components.FlashEnabled&&
+                    components.Partitions.Single(p=>p.Partition=="system").Differences.Any(f=>f.Path=="/build.prop"&&
+                        f.Status=="content-difference"&&f.BaseSha256!=f.DonorSha256),"Component comparison mismatch.");
+                var limitedComponents=ProjectComponentComparison.Analyze(pairSnapshot,1);
+                Check(limitedComponents.Partitions.Single(p=>p.Partition=="system").Unknown>0,"Component budget not enforced.");
+                File.WriteAllBytes(compareBase,fs);
+                await Reject(()=>Task.Run(()=>ProjectComponentComparison.Analyze(pairSnapshot,project.MaxBytes)));
+            }
+            finally{File.Delete(compareBase);}
             var workspaces=ProjectWorkspacePreparer.Prepare(result,project.MaxBytes);
             Check(!workspaces.FlashEnabled&&workspaces.Partitions.Count==3,"Workspace set mismatch.");
             Check(workspaces.Partitions.Count(x=>x.Status=="workspace-complete")==2&&

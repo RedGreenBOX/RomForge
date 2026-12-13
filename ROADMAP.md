@@ -101,3 +101,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Support bounded gzip/legacy-LZ4 ARM64 kernel evidence and gzip module metadata; add grouped evidence-based adaptation recommendations to final report. CI pending.
 - [ ] Extend supported compression and validate target kernel ABI, VINTF and runtime on actual firmware/device.
+
+- [x] Add source component comparison to the wizard: pinned same-partition file evidence and ELF/VINTF/init structural differences. Synthetic regression added; CI pending.
+- [ ] Add targeted selection of reviewed adaptation proposals and compare before/after diagnostic evidence. Runtime and physical-device validation remain pending.

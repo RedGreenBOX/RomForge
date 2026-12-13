@@ -75,6 +75,8 @@ public sealed partial class ProjectWindow : UserControl
         BuildSuperButton.IsEnabled=idle&&superPlan!=null&&!superBuilt;
         ExportButton.Visibility=builtResult!=null?Visibility.Visible:Visibility.Collapsed;
         ExportButton.IsEnabled=idle&&superPlan!=null&&builtResult!=null;
+        CompareComponentsButton.Visibility=stagedReview!=null?Visibility.Visible:Visibility.Collapsed;
+        CompareComponentsButton.IsEnabled=idle&&stagedReview!=null;
         DiagnoseButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         DiagnoseButton.IsEnabled=idle&&superPlan!=null&&preparedWorkspaces!=null;
         AdaptButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
@@ -292,6 +294,38 @@ public sealed partial class ProjectWindow : UserControl
         catch(OperationCanceledException){if(!closed)Status.Text="Адаптация отменена.";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
+    private async void CompareComponents(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||stagedReview==null)return;
+        using var work=operation.Begin();RefreshButtons();
+        try
+        {
+            var current=CurrentAnalysis();
+            string path=Path.Combine(stagedReview.Directory,"components-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            Status.Text="Сравнение компонентов базы и донора…";
+            var result=await work.Run(token=>
+            {
+                var report=ProjectComponentComparison.Analyze(current,Math.Min(current.Project.MaxBytes,256L*1024*1024),token,
+                    (done,total,phase)=>DispatcherQueue.TryEnqueue(()=>
+                    {
+                        if(!closed&&operation.IsRunning)
+                            Status.Text=$"Сравнение: {phase} · {done}/{total}, осталось {total-done}";
+                    }));
+                string summary=ReportOutput.PreviewOnly(new{path,report},token);
+                token.ThrowIfCancellationRequested();ProjectComponentComparison.SaveReport(path,report);
+                return (Report:report,Summary:summary);
+            });
+            if(closed)return;
+            Review.Text=result.Summary;
+            var r=result.Report;
+            ReviewSummary.Text=$"Сопоставлено разделов: {r.PairedPartitions}; различий: {r.Partitions.Sum(p=>p.Different)}; неизвестно: {r.Partitions.Sum(p=>p.Unknown)}. "+path;
+            Status.Text="Отчёт сохранён. Различия не являются доказательством несовместимости.";
+        }
+        catch(OperationCanceledException){if(!closed)Status.Text="Сравнение отменено.";}
+        catch(Exception error){if(!closed)Status.Text=error.Message;}
+        finally{work.Dispose();if(!closed)RefreshButtons();}
     }
 
     private async void DiagnoseProject(object sender,RoutedEventArgs e)
