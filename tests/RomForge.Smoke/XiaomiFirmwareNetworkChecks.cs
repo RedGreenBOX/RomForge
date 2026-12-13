@@ -6,7 +6,7 @@ using RomForge.Core;
 
 internal static class XiaomiFirmwareNetworkChecks
 {
-    private const string Version="OS3.0.304.0.WOLMIXM";
+    private const string Version="OS4.0.2.0.XOLMIXM";
     private const string Device="onyx";
     private sealed class Server(byte[] zip,string md5,string scenario):HttpMessageHandler
     {
@@ -82,7 +82,7 @@ internal static class XiaomiFirmwareNetworkChecks
                 else if(scenario=="complete")await File.WriteAllBytesAsync(path+".part",zip);
                 using var server=new Server(zip,md5,scenario);
                 using var client=new HttpClient(server);
-                async Task<XiaomiFirmwareDownload> Download()=>await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",16,Version,cache,sha,default);
+                async Task<XiaomiFirmwareDownload> Download()=>await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",17,Version,cache,sha,default);
                 if(scenario is "html" or "html-resume")
                 {
                     byte[]? previous=File.Exists(path+".part")?await File.ReadAllBytesAsync(path+".part"):null;
@@ -99,7 +99,7 @@ internal static class XiaomiFirmwareNetworkChecks
                     await File.WriteAllBytesAsync(local,zip);
                     int transfers=server.Transfers;
                     var imported=await XiaomiFirmwareDownloader.ImportLocalWithClientAsync(client,
-                        new XiaomiFirmwareRequirement(Device,"MI",16,Version),local,sha,default);
+                        new XiaomiFirmwareRequirement(Device,"MI",17,Version),local,sha,default);
                     if(!imported.TrustedSha256Matched||imported.FlashApproved||server.Transfers!=transfers)
                         throw new Exception("Manual import recovery failed.");
                     continue;
@@ -121,7 +121,7 @@ internal static class XiaomiFirmwareNetworkChecks
                 if(!cached.CacheHit||server.Transfers!=expected)throw new Exception("Cache triggered a binary transfer.");
                 if(scenario=="fresh")
                 {
-                    var requirement=new XiaomiFirmwareRequirement(Device,"MI",16,Version);
+                    var requirement=new XiaomiFirmwareRequirement(Device,"MI",17,Version);
                     var imported=await XiaomiFirmwareDownloader.ImportLocalWithClientAsync(client,requirement,path,sha,default);
                     if(imported.Sha256!=cached.Sha256||!imported.TrustedSha256Matched||imported.FlashApproved||server.Transfers!=expected)
                         throw new Exception("Local import did not verify against the exact release.");
@@ -131,7 +131,7 @@ internal static class XiaomiFirmwareNetworkChecks
                     catch(InvalidDataException){}
                     try
                     {
-                        await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",16,Version,cache,new string('0',64),default);
+                        await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",17,Version,cache,new string('0',64),default);
                         throw new Exception("Wrong trusted pin accepted.");
                     }
                     catch(InvalidDataException){}

@@ -84,13 +84,32 @@ if(args.Length==6&&args[0]=="--xiaomi-fw-live")
     using var cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(25));
     var req=new XiaomiFirmwareRequirement(args[1],args[2],android,args[4]);
     string cache=Path.GetFullPath(args[5]);
-    var download=await XiaomiFirmwareDownloader.DownloadAsync(req.Codename,req.Region,req.AndroidMajor,req.ExactVersion,cache,null,cancellation.Token);
-    var verified=await XiaomiFirmwareDownloader.DownloadAsync(req.Codename,req.Region,req.AndroidMajor,req.ExactVersion,cache,null,cancellation.Token);
-    if(!verified.CacheHit||verified.Sha256!=download.Sha256||verified.FlashApproved)
-        throw new InvalidDataException("Live cache verification failed.");
-    var staged=await XiaomiFirmwareArchive.StageAsync(new(req,verified),Path.Combine(cache,"review-"+Guid.NewGuid().ToString("N")),4L*1024*1024*1024,cancellation.Token);
-    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{download,staged},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
-    return 0;
+    try
+    {
+        var download=await XiaomiFirmwareDownloader.DownloadAsync(req.Codename,req.Region,req.AndroidMajor,req.ExactVersion,cache,null,cancellation.Token);
+        var verified=await XiaomiFirmwareDownloader.DownloadAsync(req.Codename,req.Region,req.AndroidMajor,req.ExactVersion,cache,null,cancellation.Token);
+        if(!verified.CacheHit||verified.Sha256!=download.Sha256||verified.FlashApproved)
+            throw new InvalidDataException("Live cache verification failed.");
+        var staged=await XiaomiFirmwareArchive.StageAsync(new(req,verified),Path.Combine(cache,"review-"+Guid.NewGuid().ToString("N")),4L*1024*1024*1024,cancellation.Token);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            status="ARCHIVE_DOWNLOADED_AND_VERIFIED",download,staged,
+            archiveDownloaded=true,md5Verified=true,sha256Verified=download.TrustedSha256Matched,
+            extractionCompleted=true,flashApproved=false
+        },new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+        return 0;
+    }
+    catch(FirmwareLandingPageException error)
+    {
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            status="MANUAL_ARCHIVE_REQUIRED",release=error.DetailsUrl?.AbsoluteUri,
+            archiveDownloaded=false,md5Verified=false,sha256Verified=false,
+            extractionCompleted=false,flashApproved=false,
+            instruction="Download the exact release in a browser, then import the ZIP through the Local ZIP FW field. RomForge will verify the catalog MD5 and any independently supplied SHA-256."
+        },new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+        return 0;
+    }
 }
 if(args.Length==2&&args[0]=="--reference-fixtures")
 {

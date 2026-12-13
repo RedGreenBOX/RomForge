@@ -1,8 +1,13 @@
-name: Xiaomi firmware live validation
+name: Xiaomi firmware availability and fallback validation
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/xiaomi-firmware-live.yml', 'src/RomForge.Core/XiaomiFirmwareDownloader.cs']
+    paths:
+      - '.github/workflows/xiaomi-firmware-live.yml'
+      - 'src/RomForge.Core/XiaomiFirmwareDownloader.cs'
+      - 'tests/RomForge.Smoke/Program.cs'
+      - 'tests/RomForge.Smoke/XiaomiFirmwareChecks.cs'
+      - 'tests/RomForge.Smoke/XiaomiFirmwareNetworkChecks.cs'
   workflow_dispatch:
     inputs:
       codename:
@@ -34,7 +39,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
-      - name: Validate real firmware delivery and review extraction
+      - name: Resolve exact release; download or report verified manual-import fallback
         env:
           FW_DEVICE: ${{ inputs.codename || 'onyx' }}
           FW_REGION: ${{ inputs.region || 'MI' }}
