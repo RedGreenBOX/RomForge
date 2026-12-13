@@ -12,6 +12,24 @@ internal static class XiaomiFirmwareTransferChecks
         catch(InvalidDataException){}
         var link=XiaomiFirmwareDownloader.ParseDelivery("<a href='/go/f13857-oYM_20Mk0o/'>Download</a> MD5 e944ea4ba8597a274ca5dfbea41c934b");
         if(link.DownloadUrl.Host!="xmfirmwareupdater.com"||link.Md5!="e944ea4ba8597a274ca5dfbea41c934b")throw new Exception("Delivery mismatch.");
+        // Model the visible fields of the current firmware page, not a captured live HTML fixture.
+        const string page="<script>let unrelated='11111111111111111111111111111111';</script>"+
+            "<a href='/go/other/'>Other download</a><dt>MD5</dt><dd><code>9cc32882323e1216db86c2bb04355c51</code><button>Copy MD5</button></dd>"+
+            "<a href='/go/f13939-l6f_MWdpA1/'><span>Download firmware</span></a>"+
+            "<div data-id='22222222222222222222222222222222'>Metadata</div>";
+        var modern=XiaomiFirmwareDownloader.ParseDelivery(page);
+        if(modern.DownloadUrl.AbsolutePath!="/go/f13939-l6f_MWdpA1/"||modern.Md5!="9cc32882323e1216db86c2bb04355c51")
+            throw new Exception("Labelled delivery fields mismatch.");
+        void RejectDelivery(string html)
+        {
+            try{XiaomiFirmwareDownloader.ParseDelivery(html);}
+            catch(InvalidDataException){return;}
+            throw new Exception("Ambiguous or unlabelled firmware delivery accepted.");
+        }
+        RejectDelivery(page+"<p>MD5: 33333333333333333333333333333333</p>");
+        RejectDelivery(page+"<a href='/go/another/'>Download firmware</a>");
+        RejectDelivery("<a href='/go/test/'>Download firmware</a><code>9cc32882323e1216db86c2bb04355c51</code>");
+        RejectDelivery("<a href='https://example.invalid/go/test/'>Download firmware</a> MD5 9cc32882323e1216db86c2bb04355c51");
         using(var response=new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent))
         {
             response.Content=new ByteArrayContent(new byte[50]);

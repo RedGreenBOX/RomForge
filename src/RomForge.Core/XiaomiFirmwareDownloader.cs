@@ -11,13 +11,32 @@ public static class XiaomiFirmwareDownloader
     private const long MaxBytes=4L*1024*1024*1024;
     private static readonly Uri Origin=new("https://xmfirmwareupdater.com/");
     private static readonly Regex Link=new("""\bhref\s*=\s*["'](?<url>(?:https://xmfirmwareupdater\.com)?/go/[A-Za-z0-9_-]{1,128}/?)["']""",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(2));
-    private static readonly Regex Digest=new(@"\b[0-9a-fA-F]{32}\b",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(2));
+    private static readonly TimeSpan ParseTimeout=TimeSpan.FromSeconds(2);
+    private static readonly Regex NonContent=new("""<!--[\s\S]*?-->|<(?:script|style)\b[^>]*>[\s\S]*?</(?:script|style)\s*>""",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,ParseTimeout);
+    private static readonly Regex Tag=new("<[^>]*>",RegexOptions.CultureInvariant,ParseTimeout);
+    private static readonly Regex Anchor=new("""<a\b(?<attrs>[^>]{0,8192})>(?<body>[\s\S]{0,8192}?)</a\s*>""",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,ParseTimeout);
+    private static readonly Regex LabelledDigest=new(@"\bMD5\s*:?\s*(?:Copy\s+MD5\s*)?(?<hash>[0-9a-fA-F]{32})\b",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,ParseTimeout);
+
+    private static string VisibleText(string html)
+        =>Regex.Replace(WebUtility.HtmlDecode(Tag.Replace(html," ")),@"\s+"," ",RegexOptions.CultureInvariant,ParseTimeout).Trim();
+
     public static XiaomiFirmwareDelivery ParseDelivery(string html)
     {
         if(html.Length>8*1024*1024)throw new InvalidDataException("Detail page too large.");
-        var links=Link.Matches(html).Select(m=>new Uri(Origin,m.Groups["url"].Value)).Distinct().ToArray();
-        var hashes=Digest.Matches(html).Select(m=>m.Value.ToLowerInvariant()).Distinct().ToArray();
-        if(links.Length!=1||hashes.Length!=1)throw new InvalidDataException("Missing or ambiguous firmware link or MD5.");
+        string content=NonContent.Replace(html," ");
+        var links=Link.Matches(content).Select(m=>new Uri(Origin,m.Groups["url"].Value)).Distinct().ToArray();
+        // Prefer explicitly labelled firmware links, not unrelated download controls.
+        var labelled=Anchor.Matches(content)
+            .Where(a=>VisibleText(a.Groups["body"].Value).Equals("Download firmware",StringComparison.OrdinalIgnoreCase))
+            .SelectMany(a=>Link.Matches(a.Groups["attrs"].Value).Select(m=>new Uri(Origin,m.Groups["url"].Value)))
+            .Distinct().ToArray();
+        if(labelled.Length>0)links=labelled;
+        var hashes=LabelledDigest.Matches(VisibleText(content)).Select(m=>m.Groups["hash"].Value.ToLowerInvariant()).Distinct().ToArray();
+        if(links.Length!=1||hashes.Length!=1)
+            throw new InvalidDataException($"Missing or ambiguous firmware delivery: {links.Length} candidate links, {hashes.Length} labelled MD5 values.");
         return new(links[0],hashes[0]);
     }
     public static async Task<XiaomiFirmwareDownload> DownloadAsync(string codename,string region,int android,string version,

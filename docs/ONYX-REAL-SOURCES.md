@@ -33,3 +33,6 @@ Do not install or change device firmware based on this list.
 
 Follow [local verification instructions](REAL-IMAGE-TESTS.md) after acquiring and verifying the
 actual inputs. Preserve FlashEnabled=false and do not publish source archives in this repository.
+
+## Live delivery validation follow-up
+Run [49089109917](https://github.com/RedGreenBOX/RomForge/actions/runs/49089109917) failed before the archive transfer at ParseDelivery (ambiguous/missing link or MD5). The published page exposes a labelled MD5 and a Download firmware control. The parser now ignores script/style/comment content, prefers labelled firmware links, and accepts only one labelled MD5; ambiguities remain errors. The test models the visible fields, not captured raw HTML. Exact underlying HTML ambiguity has not been independently established. The live test is triggered on downloader changes; no full ROM or device compatibility is claimed.

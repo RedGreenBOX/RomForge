@@ -2,7 +2,7 @@ name: Xiaomi firmware live validation
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/xiaomi-firmware-live.yml']
+    paths: ['.github/workflows/xiaomi-firmware-live.yml', 'src/RomForge.Core/XiaomiFirmwareDownloader.cs']
   workflow_dispatch:
     inputs:
       codename:
