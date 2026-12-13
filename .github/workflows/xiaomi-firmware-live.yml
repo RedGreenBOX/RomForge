@@ -16,11 +16,11 @@ on:
       android:
         description: Android major
         required: true
-        default: '16'
+        default: '17'
       version:
         description: Exact stable release
         required: true
-        default: OS3.0.304.0.WOLMIXM
+        default: OS4.0.2.0.XOLMIXM
 permissions:
   contents: read
 jobs:
@@ -38,6 +38,6 @@ jobs:
         env:
           FW_DEVICE: ${{ inputs.codename || 'onyx' }}
           FW_REGION: ${{ inputs.region || 'MI' }}
-          FW_ANDROID: ${{ inputs.android || '16' }}
-          FW_VERSION: ${{ inputs.version || 'OS3.0.304.0.WOLMIXM' }}
+          FW_ANDROID: ${{ inputs.android || '17' }}
+          FW_VERSION: ${{ inputs.version || 'OS4.0.2.0.XOLMIXM' }}
         run: dotnet run --project tests/RomForge.Smoke -c Release -- --xiaomi-fw-live "$FW_DEVICE" "$FW_REGION" "$FW_ANDROID" "$FW_VERSION" "$RUNNER_TEMP/romforge-fw"

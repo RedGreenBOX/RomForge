@@ -113,3 +113,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add an explicit local whole-project verification harness for hash-pinned extracted images and Super, with six pre-build or eight optional offline build/export stages and failing-stage reports; synthetic test added, CI pending.
 - [ ] Execute on actual authorized AOSPA/OxygenOS/HyperOS Onyx input images. No real-image or device success claimed.
+
+- [x] Record candidate Onyx Android 17 sources and update the firmware-only live check to OS4.0.2.0.XOLMIXM; live results pending.
+- [ ] Acquire and independently pin complete source images and the correct RAW Super; execute local whole-project verification.
