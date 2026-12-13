@@ -107,3 +107,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add individual text-proposal selection, before/after static diagnostics, transactional original/selected recipe history and pre-build restore in the wizard. Synthetic regressions added; CI pending.
 - [ ] Broaden reviewed adaptation rules and validate on real firmware; full binary compatibility, AVB and physical-device behavior remain unresolved.
+
+- [x] Add file-specific manual component review tasks to project, before/after and final-image diagnostics (ELF providers, init declarations, HAL requirements, kernel/policy evidence). Synthetic checks added; CI pending.
+- [ ] Validate actual target component compatibility and introduce additional narrowly scoped reviewed adaptation rules only where evidence supports them.

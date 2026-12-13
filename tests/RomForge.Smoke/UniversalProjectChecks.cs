@@ -285,6 +285,24 @@ internal static class UniversalProjectChecks
             Check(File.Exists(diagnosticPath),"Compatibility report missing.");
             var originalDiagnostic=ProjectCompatibility.Analyze(adaptedSet,adaptPlan,0,1024*1024);
             Check(!originalDiagnostic.PatchedInputs&&!originalDiagnostic.FlashEnabled,"Unpatched review mismatch.");
+            var manual=originalDiagnostic.ComponentReview??throw new Exception("Component review missing.");
+            Check(manual.Tasks.Any(t=>t.Area=="hal"&&t.EvidenceStatus=="coverage-incomplete")&&
+                manual.Tasks.Any(t=>t.Area=="elf"&&t.EvidenceStatus=="not-scanned")&&!manual.FlashEnabled,
+                "Missing component evidence was not reported.");
+            var synthetic=originalDiagnostic.Report with
+            {
+                Elf=new ElfDependencyReport(2,1,16,true,false,[],
+                    [new ElfDependencyFinding(0,"/lib64/libtest.so","libneeded.so","multiple-candidates",
+                        [new ElfDependencyCandidate(1,"/lib64/libneeded.so"),new ElfDependencyCandidate(0,"/lib64/libneeded.so")])]),
+                Init=new InitReview(1,1,0,[new InitFinding("vendor_a","/etc/init/test.rc",1,"executable-not-observed","/vendor/bin/test")],false)
+            };
+            var reviewTasks=ProjectComponentReview.Generate(synthetic,["system_a","vendor_a"]);
+            Check(reviewTasks.Tasks.Any(t=>t.Area=="elf"&&t.Partition=="system_a"&&t.Subject=="libneeded.so"&&
+                t.Candidates.Contains("vendor_a:/lib64/libneeded.so"))&&
+                reviewTasks.Tasks.Any(t=>t.Area=="init"&&t.Partition=="vendor_a"&&t.Path=="/etc/init/test.rc")&&
+                !reviewTasks.CompatibilityVerified,"File-specific component review mismatch.");
+            Check(comparison.Before.ComponentReview!=null&&comparison.After.ComponentReview!=null,
+                "Before/after component review missing.");
             try
             {
                 ProjectCompatibility.Analyze(adaptedSet,adaptPlan,0,1024*1024,new CancellationToken(true));

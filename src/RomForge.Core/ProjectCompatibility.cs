@@ -4,7 +4,7 @@ public sealed record ProjectCompatibilityArea(string Area,int Findings,int Expli
     IReadOnlyDictionary<string,int> StatusCounts);
 public sealed record ProjectCompatibilityResult(string Status,string SourceSuperSha256,bool PatchedInputs,
     IReadOnlyList<string> ImageOnlyPartitions,IReadOnlyList<ProjectCompatibilityArea> Areas,
-    CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled);
+    CompatibilityReport Report,bool CompatibilityVerified,bool FlashEnabled,ComponentReviewReport? ComponentReview=null);
 
 /// <summary>Inspect the reviewed project inputs, including selected text patches on temporary copies.
 /// Static observations cannot establish runtime compatibility or installation safety.</summary>
@@ -59,7 +59,7 @@ public static class ProjectCompatibility
                     g.GroupBy(f=>f.Status,StringComparer.Ordinal).ToDictionary(s=>s.Key,s=>s.Count(),StringComparer.Ordinal))).ToArray();
             token.ThrowIfCancellationRequested();
             return new("STATIC_PROJECT_REVIEW",recipe.SourceSha256,patched,plan.ImageOnlyPartitions,
-                areas,report,false,false);
+                areas,report,false,false,ProjectComponentReview.Generate(report,inputs.Select(i=>i.Partition).ToArray(),token));
         }
         finally{Directory.Delete(temporary,true);}
     }

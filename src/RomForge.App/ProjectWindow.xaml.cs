@@ -275,7 +275,7 @@ public sealed partial class ProjectWindow : UserControl
             Review.Text=ReportOutput.PreviewOnly(preview);
             ReviewSummary.Text=$"Адаптация: файлов {preview.Files}, изменений {preview.Changes}. Совместимость не подтверждена.";
             if(preview.Changes==0)
-            {Status.Text="Нет однозначных изменений. Проверьте отчёт.";return;}
+            {Status.Text="Нет однозначных текстовых изменений. Запустите проверку совместимости для списка задач по компонентам.";return;}
             var choices=preview.Choices??throw new InvalidDataException("Нет списка предложений.");
             var options=new StackPanel{Spacing=8};
             var checks=new List<(CheckBox Box,ProjectAdaptationChoice Choice)>();
@@ -320,12 +320,13 @@ public sealed partial class ProjectWindow : UserControl
             if(closed)return;
             Review.Text=ReportOutput.PreviewOnly(new{chosen,comparison});
             var changed=comparison.Counts.Where(c=>c.Before!=c.After).ToArray();
+            string manual=$"Задачи ручной проверки компонентов: {comparison.Before.ComponentReview?.TotalTasks??0} → {comparison.After.ComponentReview?.TotalTasks??0}.\n";
             string summary=changed.Length==0?"Количество наблюдений по группам не изменилось.":
                 string.Join("\n",changed.Take(40).Select(c=>$"{c.Area} / {c.Status}: {c.Before} → {c.After}"));
             var confirm=new ContentDialog{Title="Сохранить проверенный рецепт?",Content=new ScrollViewer{MaxHeight=360,
                 Content=new TextBlock{TextWrapping=TextWrapping.Wrap,Text=$"Выбрано изменений: {selection.Length}.\n"+
                     $"Новые наблюдения: {comparison.AddedObservations}; больше не наблюдаются: {comparison.NoLongerObserved}.\n"+
-                    summary+"\nОтсутствие наблюдения не доказывает устранение проблемы. Совместимость и загрузка не подтверждены."}},
+                    manual+summary+"\nОтсутствие наблюдения не доказывает устранение проблемы. Совместимость и загрузка не подтверждены."}},
                 PrimaryButtonText="Включить в рецепт",CloseButtonText="Оставить исходный",XamlRoot=XamlRoot};
             if(await confirm.ShowAsync()!=ContentDialogResult.Primary||closed)
             {if(!closed)Status.Text="Изменения не включены.";return;}
@@ -413,7 +414,7 @@ public sealed partial class ProjectWindow : UserControl
             if(closed)return;
             Review.Text=result.Summary;
             var r=result.Report.Report;
-            ReviewSummary.Text=$"Диагностика: VINTF {r.VintfDocuments}, модули {r.ModuleFiles}, замечания {r.Findings.Count}. "+path;
+            ReviewSummary.Text=$"Диагностика: VINTF {r.VintfDocuments}, модули {r.ModuleFiles}, замечания {r.Findings.Count}, задачи ручной проверки {result.Report.ComponentReview?.TotalTasks??0}. "+path;
             Status.Text="Статический отчёт сохранён. Совместимость и загрузка не подтверждены.";
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Диагностика отменена.";}
