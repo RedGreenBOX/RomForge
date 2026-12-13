@@ -6,6 +6,13 @@ namespace RomForge.Core;
 
 public sealed record XiaomiFirmwareDelivery(Uri DownloadUrl,string Md5);
 public sealed record XiaomiFirmwareDownload(string Path,long Bytes,string Md5,string Sha256,string Version,bool CacheHit,bool TrustedSha256Matched,bool FlashApproved=false);
+/// <summary>Delivery returned a browser page, not an archive. Preserve existing partial data.</summary>
+public sealed class FirmwareLandingPageException(Uri? detailsUrl=null,Exception? inner=null)
+    : IOException("Firmware host returned a landing page rather than a ZIP. Download the exact release in a browser and import the verified local archive."
+        +(detailsUrl==null?"":" Release: "+detailsUrl.AbsoluteUri),inner)
+{
+    public Uri? DetailsUrl{get;}=detailsUrl;
+}
 public static class XiaomiFirmwareDownloader
 {
     private const long MaxBytes=4L*1024*1024*1024;
@@ -143,6 +150,12 @@ public static class XiaomiFirmwareDownloader
             File.Move(temp,path,false);
             return verified with{Path=path};
         }
+        catch(FirmwareLandingPageException error)
+        {
+            // The response was rejected before opening the partial for writing.
+            // Retain a previously saved partial for a future valid server response.
+            throw new FirmwareLandingPageException(candidate.DetailsUrl,error);
+        }
         catch(InvalidDataException)
         {
             if(File.Exists(temp))File.Delete(temp);
@@ -154,10 +167,10 @@ public static class XiaomiFirmwareDownloader
     public static (long Start,long? Total) TransferRange(HttpResponseMessage response,long offset)
     {
         if(offset<0||offset>MaxBytes)throw new InvalidDataException("Invalid partial length.");
+        if(response.Content.Headers.ContentType?.MediaType?.Contains("html",StringComparison.OrdinalIgnoreCase)==true)
+            throw new FirmwareLandingPageException();
         if(response.Content.Headers.ContentEncoding.Any(x=>!x.Equals("identity",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Encoded firmware transport is unsupported.");
-        if(response.Content.Headers.ContentType?.MediaType?.Contains("html",StringComparison.OrdinalIgnoreCase)==true)
-            throw new InvalidDataException("Firmware host returned a landing page rather than a ZIP.");
         long? length=response.Content.Headers.ContentLength;
         if(length is >MaxBytes or <=0)throw new InvalidDataException("Invalid firmware length.");
         if(response.StatusCode==HttpStatusCode.OK)

@@ -572,6 +572,17 @@ public sealed partial class ProjectWindow : UserControl
             }
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Отменено";}
+        catch(FirmwareLandingPageException error)
+        {
+            if(!closed)
+            {
+                Review.Text="Сервер вернул страницу вместо ZIP. Загрузите архив точной версии в браузере. "+
+                    "Вернитесь к настройкам проекта, укажите файл в поле «Локальный ZIP FW» и повторите анализ. "+
+                    "MD5 и заданный доверенный SHA-256 будут проверены при импорте.\n\n"+
+                    (error.DetailsUrl?.AbsoluteUri??"Страница релиза недоступна.");
+                Status.Text="Требуется ручная загрузка FW. Незавершённая загрузка сохранена, если она существовала.";
+            }
+        }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{cts.Dispose();if(!closed)RefreshButtons();}
     }

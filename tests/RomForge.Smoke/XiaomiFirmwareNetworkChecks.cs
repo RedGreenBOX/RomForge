@@ -43,7 +43,7 @@ internal static class XiaomiFirmwareNetworkChecks
             {
                 Transfers++;
                 long start=request.Headers.Range?.Ranges.Single().From??0;
-                if(scenario=="html")
+                if(scenario is "html" or "html-resume")
                     response=new(HttpStatusCode.OK){Content=new StringContent("<html>landing</html>",System.Text.Encoding.UTF8,"text/html")};
                 else if(scenario=="416"&&start>0)
                     response=new(HttpStatusCode.RequestedRangeNotSatisfiable);
@@ -73,17 +73,38 @@ internal static class XiaomiFirmwareNetworkChecks
         var root=Directory.CreateTempSubdirectory("romforge-fw-network-");
         try
         {
-            foreach(string scenario in new[]{"fresh","resume","restart","416","complete","wrong-range","foreign","lookalike","insecure","new-host","new-host-resume","new-host-foreign","html","corrupt"})
+            foreach(string scenario in new[]{"fresh","resume","restart","416","complete","wrong-range","foreign","lookalike","insecure","new-host","new-host-resume","new-host-foreign","html","html-resume","corrupt"})
             {
                 string cache=Directory.CreateDirectory(Path.Combine(root.FullName,scenario)).FullName;
                 string path=Path.Combine(cache,Device+"-"+Version+"-"+md5+".zip");
-                if(scenario is "resume" or "restart" or "416" or "wrong-range" or "new-host-resume")
+                if(scenario is "resume" or "restart" or "416" or "wrong-range" or "new-host-resume" or "html-resume")
                     await File.WriteAllBytesAsync(path+".part",zip[..(zip.Length/2)]);
                 else if(scenario=="complete")await File.WriteAllBytesAsync(path+".part",zip);
                 using var server=new Server(zip,md5,scenario);
                 using var client=new HttpClient(server);
                 async Task<XiaomiFirmwareDownload> Download()=>await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",16,Version,cache,sha,default);
-                if(scenario is "wrong-range" or "foreign" or "lookalike" or "insecure" or "new-host-foreign" or "html" or "corrupt")
+                if(scenario is "html" or "html-resume")
+                {
+                    byte[]? previous=File.Exists(path+".part")?await File.ReadAllBytesAsync(path+".part"):null;
+                    try{await Download();throw new Exception("Landing page accepted.");}
+                    catch(FirmwareLandingPageException error)
+                    {
+                        if(error.DetailsUrl?.AbsolutePath!="/firmware/onyx/stable/"+Version+"/")
+                            throw new Exception("Missing exact release page.");
+                    }
+                    if(File.Exists(path)||File.Exists(path+".part")!=(previous!=null)||
+                        (previous!=null&&!File.ReadAllBytes(path+".part").SequenceEqual(previous)))
+                        throw new Exception("Landing response modified cached partial.");
+                    string local=Path.Combine(cache,"manual.zip");
+                    await File.WriteAllBytesAsync(local,zip);
+                    int transfers=server.Transfers;
+                    var imported=await XiaomiFirmwareDownloader.ImportLocalWithClientAsync(client,
+                        new XiaomiFirmwareRequirement(Device,"MI",16,Version),local,sha,default);
+                    if(!imported.TrustedSha256Matched||imported.FlashApproved||server.Transfers!=transfers)
+                        throw new Exception("Manual import recovery failed.");
+                    continue;
+                }
+                if(scenario is "wrong-range" or "foreign" or "lookalike" or "insecure" or "new-host-foreign" or "corrupt")
                 {
                     try{await Download();throw new Exception("Invalid delivery accepted: "+scenario);}
                     catch(InvalidDataException){}
