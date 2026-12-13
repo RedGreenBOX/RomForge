@@ -18,6 +18,7 @@ public sealed partial class ProjectWindow : UserControl
     private ProjectWorkspaceSet? preparedWorkspaces;
     private ProjectSuperRecipePlan? superPlan;
     private bool superBuilt;
+    private ProjectSuperRecipePlan? originalAdaptationPlan;
     private PortPipelineResult? builtResult;
 
     private readonly Window owner;
@@ -81,6 +82,8 @@ public sealed partial class ProjectWindow : UserControl
         DiagnoseButton.IsEnabled=idle&&superPlan!=null&&preparedWorkspaces!=null;
         AdaptButton.Visibility=superPlan!=null?Visibility.Visible:Visibility.Collapsed;
         AdaptButton.IsEnabled=idle&&superPlan!=null&&!superBuilt&&superPlan.Preview.Recipe.Partitions.All(j=>j.Patch==null);
+        RestoreAdaptationButton.Visibility=originalAdaptationPlan!=null?Visibility.Visible:Visibility.Collapsed;
+        RestoreAdaptationButton.IsEnabled=idle&&originalAdaptationPlan!=null&&!superBuilt;
         if(step==3&&stagedReview!=null&&!executed)NextButton.Content="Повторить подготовку рабочих областей";
     }
     private async void Browse(object sender,RoutedEventArgs e)
@@ -150,7 +153,7 @@ public sealed partial class ProjectWindow : UserControl
             BasePath.Text=p.BaseDirectory;DonorPath.Text=p.DonorDirectory;StockPath.Text=p.StockDirectory;
             AutoFirmware.IsChecked=p.AutoFirmware;FirmwarePin.Text=p.FirmwareSha256??"";FirmwareArchive.Text=p.FirmwareArchive??"";
             OutputPath.Text=p.OutputDirectory;MaxGiB.Text=(p.MaxBytes/(1024L*1024*1024)).ToString(CultureInfo.InvariantCulture);
-            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;builtResult=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
+            ProjectFile.Text=file.Path;snapshot=null;stagedReview=null;preparedWorkspaces=null;superPlan=null;originalAdaptationPlan=null;superBuilt=false;builtResult=null;executed=false;ShowStep(1);Status.Text="Проект открыт";
         }
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
@@ -169,7 +172,7 @@ public sealed partial class ProjectWindow : UserControl
     private void Back(object sender,RoutedEventArgs e)
     {
         if(operation.IsRunning||picking)return;
-        executed=false;stagedReview=null;preparedWorkspaces=null;superPlan=null;superBuilt=false;builtResult=null;
+        executed=false;stagedReview=null;preparedWorkspaces=null;superPlan=null;originalAdaptationPlan=null;superBuilt=false;builtResult=null;
         if(step==2)snapshot=null;
         ShowStep(Math.Max(1,step-1));Status.Text="Готово";
     }
@@ -228,7 +231,7 @@ public sealed partial class ProjectWindow : UserControl
             var file=await picker.PickSingleFileAsync();
             if(file==null||closed)return;
             string source=file.Path;
-            superPlan=null;superBuilt=false;builtResult=null;
+            superPlan=null;originalAdaptationPlan=null;superBuilt=false;builtResult=null;
             string root=stagedReview!.Directory;
             string recipePath=Path.Combine(root,"super-pipeline-"+Guid.NewGuid().ToString("N")[..8]+".json");
             using var work=operation.Begin();RefreshButtons();
@@ -273,27 +276,82 @@ public sealed partial class ProjectWindow : UserControl
             ReviewSummary.Text=$"Адаптация: файлов {preview.Files}, изменений {preview.Changes}. Совместимость не подтверждена.";
             if(preview.Changes==0)
             {Status.Text="Нет однозначных изменений. Проверьте отчёт.";return;}
-            var content=new ScrollViewer{MaxHeight=360,Content=new TextBlock{TextWrapping=TextWrapping.Wrap,
-                Text=string.Join("\n",preview.Findings.Select(f=>$"{f.Partition}: {f.Path}\n{f.Message}"))}};
-            var dialog=new ContentDialog{Title="Включить предложенные изменения?",Content=content,
-                PrimaryButtonText="Включить в рецепт",CloseButtonText="Оставить исходный рецепт",XamlRoot=XamlRoot};
+            var choices=preview.Choices??throw new InvalidDataException("Нет списка предложений.");
+            var options=new StackPanel{Spacing=8};
+            var checks=new List<(CheckBox Box,ProjectAdaptationChoice Choice)>();
+            var countLabel=new TextBlock{Text=$"Выбрано 0/{choices.Count}",TextWrapping=TextWrapping.Wrap};
+            options.Children.Add(countLabel);
+            var dialog=new ContentDialog{Title="Выберите изменения для проверки",PrimaryButtonText="Проверить выбранные",
+                CloseButtonText="Отмена",IsPrimaryButtonEnabled=false,XamlRoot=XamlRoot};
+            void UpdateSelection()
+            {
+                int count=checks.Count(c=>c.Box.IsChecked==true);
+                countLabel.Text=$"Выбрано {count}/{choices.Count}, осталось {choices.Count-count}";
+                dialog.IsPrimaryButtonEnabled=count>0;
+            }
+            foreach(var choice in choices)
+            {
+                var check=new CheckBox{IsChecked=false,Content=new TextBlock{TextWrapping=TextWrapping.Wrap,
+                    Text=$"{choice.Partition}: {choice.Path}\n{choice.Key}: {choice.Before} → {choice.After}"}};
+                checks.Add((check,choice));check.Checked+=(_,_)=>UpdateSelection();check.Unchecked+=(_,_)=>UpdateSelection();
+                options.Children.Add(check);
+            }
+            dialog.Content=new ScrollViewer{MaxHeight=360,Content=options};
             if(await dialog.ShowAsync()!=ContentDialogResult.Primary||closed)
             {if(!closed)Status.Text="Исходный рецепт сохранён без изменений.";return;}
-            string path=Path.Combine(stagedReview!.Directory,"adapted-pipeline-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            var selection=checks.Where(c=>c.Box.IsChecked==true).Select(c=>c.Choice).ToArray();
+            ProjectAdaptationPreview chosen;
+            AdaptationDiagnosticComparison comparison;
+            using(var work=operation.Begin())
+            {
+                RefreshButtons();Status.Text="Проверка выбранных изменений: 0/2…";
+                var result=await work.Run(token=>
+                {
+                    var p=ProjectAdaptationPlanner.Generate(set,plan,identity,current.Project.MaxBytes,token,selection);
+                    var report=ProjectAdaptationReview.Compare(set,plan,p,Math.Min(current.Project.MaxBytes,512L*1024*1024),
+                        Math.Min(current.Project.MaxBytes,256L*1024*1024),token,(done,total,phase)=>DispatcherQueue.TryEnqueue(()=>
+                        {
+                            if(!closed&&operation.IsRunning)Status.Text=$"Проверка адаптации: {done}/{total}, осталось {total-done} ({phase})";
+                        }));
+                    return (Preview:p,Comparison:report);
+                });
+                chosen=result.Preview;comparison=result.Comparison;
+            }
+            if(closed)return;
+            Review.Text=ReportOutput.PreviewOnly(new{chosen,comparison});
+            var changed=comparison.Counts.Where(c=>c.Before!=c.After).ToArray();
+            string summary=changed.Length==0?"Количество наблюдений по группам не изменилось.":
+                string.Join("\n",changed.Take(40).Select(c=>$"{c.Area} / {c.Status}: {c.Before} → {c.After}"));
+            var confirm=new ContentDialog{Title="Сохранить проверенный рецепт?",Content=new ScrollViewer{MaxHeight=360,
+                Content=new TextBlock{TextWrapping=TextWrapping.Wrap,Text=$"Выбрано изменений: {selection.Length}.\n"+
+                    $"Новые наблюдения: {comparison.AddedObservations}; больше не наблюдаются: {comparison.NoLongerObserved}.\n"+
+                    summary+"\nОтсутствие наблюдения не доказывает устранение проблемы. Совместимость и загрузка не подтверждены."}},
+                PrimaryButtonText="Включить в рецепт",CloseButtonText="Оставить исходный",XamlRoot=XamlRoot};
+            if(await confirm.ShowAsync()!=ContentDialogResult.Primary||closed)
+            {if(!closed)Status.Text="Изменения не включены.";return;}
+            string path=Path.Combine(stagedReview!.Directory,"adaptation-review-"+Guid.NewGuid().ToString("N")[..8]);
             using(var work=operation.Begin())
             {
                 RefreshButtons();
-                await work.Run(token=>{token.ThrowIfCancellationRequested();
-                    PipelineRecipeGenerator.SaveRecipe(path,preview.Plan.Preview);return true;});
+                await work.Run(token=>{ProjectAdaptationReview.SaveSession(path,plan,chosen,comparison,token);return true;});
             }
             if(closed)return;
-            superPlan=preview.Plan;
-            ReviewSummary.Text="Рецепт с проверяемыми патчами: "+path;
-            Status.Text="Патчи включены в рецепт. Исходные образы не изменены.";
+            originalAdaptationPlan=plan;superPlan=chosen.Plan;
+            ReviewSummary.Text="Сеанс адаптации (исходный и выбранный рецепты, отчёт): "+path;
+            Status.Text="Выбранные патчи включены. Исходные образы не изменены.";
         }
         catch(OperationCanceledException){if(!closed)Status.Text="Адаптация отменена.";}
         catch(Exception error){if(!closed)Status.Text=error.Message;}
         finally{picking=false;if(!closed)RefreshButtons();}
+    }
+
+    private void RestoreAdaptation(object sender,RoutedEventArgs e)
+    {
+        if(closed||operation.IsRunning||picking||superBuilt||originalAdaptationPlan==null)return;
+        superPlan=originalAdaptationPlan;originalAdaptationPlan=null;
+        Review.Text=ReportOutput.PreviewOnly(superPlan);
+        ReviewSummary.Text="Восстановлен исходный рецепт; сохранённые сеансы не удалены.";
+        Status.Text="Патчи исключены из активного рецепта.";RefreshButtons();
     }
 
     private async void CompareComponents(object sender,RoutedEventArgs e)

@@ -3,8 +3,10 @@ using System.Text;
 namespace RomForge.Core;
 
 public sealed record ProjectAdaptationFinding(string Partition,string Path,string Code,string Message);
+public sealed record ProjectAdaptationChoice(string Partition,string Path,string Kind,string Key,string Before,string After);
 public sealed record ProjectAdaptationPreview(ProjectSuperRecipePlan Plan,int Files,int Changes,
-    IReadOnlyList<ProjectAdaptationFinding> Findings,bool CompatibilityVerified,bool FlashEnabled);
+    IReadOnlyList<ProjectAdaptationFinding> Findings,bool CompatibilityVerified,bool FlashEnabled,
+    IReadOnlyList<ProjectAdaptationChoice>? Choices=null);
 
 /// <summary>Propose bounded offline text edits, preserving verification and security flags.
 /// Does not modify the source workspaces or certify hardware compatibility.</summary>
@@ -17,7 +19,8 @@ public static class ProjectAdaptationPlanner
     private static readonly string[] SafeMountFlags=["ro","noatime","nosuid","nodev","noexec"];
 
     public static ProjectAdaptationPreview Generate(ProjectWorkspaceSet set,ProjectSuperRecipePlan plan,
-        BuildProperties? baseProperties,long maxContentBytes,CancellationToken token=default)
+        BuildProperties? baseProperties,long maxContentBytes,CancellationToken token=default,
+        IReadOnlyCollection<ProjectAdaptationChoice>? selection=null)
     {
         token.ThrowIfCancellationRequested();
         var recipe=plan.Preview.Recipe;
@@ -28,6 +31,10 @@ public static class ProjectAdaptationPlanner
         var mounts=recipe.Partitions.Where(j=>Mounts.Contains(j.Rebuild.MountPoint,StringComparer.Ordinal))
             .ToDictionary(j=>j.Rebuild.MountPoint,j=>j.Rebuild.Format,StringComparer.Ordinal);
         var findings=new List<ProjectAdaptationFinding>();
+        var choices=new List<ProjectAdaptationChoice>();
+        var selected=selection?.ToHashSet();
+        if(selection!=null&&(selection.Count==0||selection.Count>4096||selected!.Count!=selection.Count))
+            throw new InvalidDataException("Select distinct adaptation proposals.");
         var jobs=new List<PipelinePartition>();
         int files=0,changes=0,scanned=0;long total=0;
         foreach(var job in recipe.Partitions)
@@ -111,6 +118,13 @@ public static class ProjectAdaptationPlanner
                 }
                 catch(Exception e) when(e is InvalidDataException or DecoderFallbackException)
                 {Note(path,"text-review","Unsupported or malformed text; unchanged.");continue;}
+                bool Include(ProjectAdaptationChoice choice)
+                {
+                    if(selected!=null&&!selected.Contains(choice))return false;
+                    choices.Add(choice);return true;
+                }
+                props=props.Where(p=>Include(new(job.Partition,path,"property",p.Key,p.Expected,p.Replacement))).ToList();
+                fs=fs.Where(f=>Include(new(job.Partition,path,"fstab",f.MountPoint,f.ExpectedFileSystem,f.ReplacementFileSystem))).ToList();
                 if(props.Count==0&&fs.Count==0)continue;
                 // Preview pins both byte digests; preserve every existing fstab flag.
                 var preview=WorkspaceTextEditor.Preview(workspace,path,property?"build.prop":"fstab",
@@ -133,10 +147,12 @@ public static class ProjectAdaptationPlanner
                 Rebuild=job.Rebuild with{MaxContentBytes=limit}
             });
         }
+        if(selected!=null&&(choices.Count!=selected.Count||!selected.SetEquals(choices)))
+            throw new InvalidDataException("Selected adaptation evidence changed; generate a new preview.");
         findings.Add(new("project","/","compatibility-pending",
             "HAL, VINTF, SELinux, kernel ABI, init, first-stage mounts and AVB require independent review."));
         var adapted=recipe with{Partitions=jobs.AsReadOnly(),MaxTotalContentBytes=total};
         var result=plan with{Preview=plan.Preview with{Recipe=adapted}};
-        return new(result,files,changes,findings.AsReadOnly(),false,false);
+        return new(result,files,changes,findings.AsReadOnly(),false,false,choices.AsReadOnly());
     }
 }

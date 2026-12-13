@@ -104,3 +104,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add source component comparison to the wizard: pinned same-partition file evidence and ELF/VINTF/init structural differences. Synthetic regression added; CI pending.
 - [ ] Add targeted selection of reviewed adaptation proposals and compare before/after diagnostic evidence. Runtime and physical-device validation remain pending.
+
+- [x] Add individual text-proposal selection, before/after static diagnostics, transactional original/selected recipe history and pre-build restore in the wizard. Synthetic regressions added; CI pending.
+- [ ] Broaden reviewed adaptation rules and validate on real firmware; full binary compatibility, AVB and physical-device behavior remain unresolved.

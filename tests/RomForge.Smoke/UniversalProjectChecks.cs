@@ -245,6 +245,22 @@ internal static class UniversalProjectChecks
             var adaptation=ProjectAdaptationPlanner.Generate(adaptedSet,adaptPlan,identity,project.MaxBytes);
             Check(adaptation.Changes==2&&adaptation.Files==2&&!adaptation.FlashEnabled&&!adaptation.CompatibilityVerified,
                 "Adaptation proposal mismatch.");
+            var choice=adaptation.Choices!.Single(c=>c.Kind=="property");
+            var chosen=ProjectAdaptationPlanner.Generate(adaptedSet,adaptPlan,identity,project.MaxBytes,selection:[choice]);
+            Check(chosen.Changes==1&&chosen.Choices!.Single()==choice&&
+                chosen.Plan.Preview.Recipe.Partitions.Single(j=>j.Partition=="vendor_a").Patch==null,
+                "Unselected adaptation was included.");
+            await Reject(()=>Task.Run(()=>ProjectAdaptationPlanner.Generate(adaptedSet,adaptPlan,identity,project.MaxBytes,
+                selection:[choice with{After="stale"}])));
+            var comparison=ProjectAdaptationReview.Compare(adaptedSet,adaptPlan,chosen,0,1024*1024);
+            Check(!comparison.Before.PatchedInputs&&comparison.After.PatchedInputs&&!comparison.FlashEnabled&&
+                !comparison.CompatibilityVerified,"Adaptation comparison verdict mismatch.");
+            string session=Path.Combine(output,"adaptation-session");
+            ProjectAdaptationReview.SaveSession(session,adaptPlan,chosen,comparison);
+            Check(Directory.GetFiles(session).Length==4&&
+                PortPipelineRecipe.ReadFile(Path.Combine(session,"original-recipe.json")).Partitions.All(j=>j.Patch==null)&&
+                PortPipelineRecipe.ReadFile(Path.Combine(session,"selected-recipe.json")).Partitions.Count(j=>j.Patch!=null)==1,
+                "Adaptation session preservation mismatch.");
             foreach(var job in adaptation.Plan.Preview.Recipe.Partitions)
             {
                 var patch=job.Patch??throw new Exception("Missing reviewed patch.");

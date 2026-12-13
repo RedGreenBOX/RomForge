@@ -13,7 +13,7 @@ public sealed partial class ProjectWindow
     private CheckBox AutoFirmware=null!,ExportWorkspaces=null!;
     private Grid SelectPage=null!,ReviewPage=null!;
     private ListView Candidates=null!;
-    private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!,PlanSuperButton=null!,BuildSuperButton=null!,AdaptButton=null!,DiagnoseButton=null!,ExportButton=null!,CompareComponentsButton=null!;
+    private Button BackButton=null!,NextButton=null!,SaveRecipeButton=null!,CancelButton=null!,PlanSuperButton=null!,BuildSuperButton=null!,AdaptButton=null!,DiagnoseButton=null!,ExportButton=null!,CompareComponentsButton=null!,RestoreAdaptationButton=null!;
     private ProgressRing Busy=null!;
 
     private static TextBlock Heading(string text,double size=18)=>new(){Text=text,FontSize=size,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
@@ -124,8 +124,10 @@ public sealed partial class ProjectWindow
         PlanSuperButton.Click+=PlanSuper;reviewHeader.Children.Add(PlanSuperButton);
         BuildSuperButton=new Button{Content="Собрать экспериментальный Super…",Visibility=Visibility.Collapsed};
         BuildSuperButton.Click+=BuildSuper;
-        AdaptButton=new Button{Content="Предложить адаптацию build.prop и fstab…",Visibility=Visibility.Collapsed};
+        AdaptButton=new Button{Content="Менеджер адаптации build.prop и fstab…",Visibility=Visibility.Collapsed};
         AdaptButton.Click+=AdaptProject;reviewHeader.Children.Add(AdaptButton);
+        RestoreAdaptationButton=new Button{Content="Вернуть исходный рецепт",Visibility=Visibility.Collapsed};
+        RestoreAdaptationButton.Click+=RestoreAdaptation;reviewHeader.Children.Add(RestoreAdaptationButton);
         DiagnoseButton=new Button{Content="Проверить совместимость проекта…",Visibility=Visibility.Collapsed};
         CompareComponentsButton=new Button{Content="Сравнить компоненты базы и донора",Visibility=Visibility.Collapsed};
         CompareComponentsButton.Click+=CompareComponents;reviewHeader.Children.Add(CompareComponentsButton);
