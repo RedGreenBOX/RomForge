@@ -24,9 +24,22 @@ internal static class XiaomiFirmwareNetworkChecks
             {
                 Redirects++;
                 response=new(HttpStatusCode.Found);
-                response.Headers.Location=new(scenario=="foreign"?"https://example.invalid/fw.zip":"https://xmfwdl.com/test.zip");
+                response.Headers.Location=new(scenario switch
+                {
+                    "foreign"=>"https://example.invalid/fw.zip",
+                    "lookalike"=>"https://dl.xmfirmwareupdater.com.example.invalid/test.zip",
+                    "insecure"=>"http://dl.xmfirmwareupdater.com/test.zip",
+                    "new-host" or "new-host-resume" or "new-host-foreign"=>"https://dl.xmfirmwareupdater.com/test.zip",
+                    _=>"https://xmfwdl.com/test.zip"
+                });
             }
-            else if(uri.Host=="xmfwdl.com")
+            else if(uri.Host=="dl.xmfirmwareupdater.com"&&scenario=="new-host-foreign")
+            {
+                Redirects++;
+                response=new(HttpStatusCode.Found);
+                response.Headers.Location=new("https://example.invalid/fw.zip");
+            }
+            else if(uri.Host is "xmfwdl.com" or "dl.xmfirmwareupdater.com")
             {
                 Transfers++;
                 long start=request.Headers.Range?.Ranges.Single().From??0;
@@ -60,22 +73,22 @@ internal static class XiaomiFirmwareNetworkChecks
         var root=Directory.CreateTempSubdirectory("romforge-fw-network-");
         try
         {
-            foreach(string scenario in new[]{"fresh","resume","restart","416","complete","wrong-range","foreign","html","corrupt"})
+            foreach(string scenario in new[]{"fresh","resume","restart","416","complete","wrong-range","foreign","lookalike","insecure","new-host","new-host-resume","new-host-foreign","html","corrupt"})
             {
                 string cache=Directory.CreateDirectory(Path.Combine(root.FullName,scenario)).FullName;
                 string path=Path.Combine(cache,Device+"-"+Version+"-"+md5+".zip");
-                if(scenario is "resume" or "restart" or "416" or "wrong-range")
+                if(scenario is "resume" or "restart" or "416" or "wrong-range" or "new-host-resume")
                     await File.WriteAllBytesAsync(path+".part",zip[..(zip.Length/2)]);
                 else if(scenario=="complete")await File.WriteAllBytesAsync(path+".part",zip);
                 using var server=new Server(zip,md5,scenario);
                 using var client=new HttpClient(server);
                 async Task<XiaomiFirmwareDownload> Download()=>await XiaomiFirmwareDownloader.DownloadWithClientAsync(client,Device,"MI",16,Version,cache,sha,default);
-                if(scenario is "wrong-range" or "foreign" or "html" or "corrupt")
+                if(scenario is "wrong-range" or "foreign" or "lookalike" or "insecure" or "new-host-foreign" or "html" or "corrupt")
                 {
                     try{await Download();throw new Exception("Invalid delivery accepted: "+scenario);}
                     catch(InvalidDataException){}
                     if(File.Exists(path))throw new Exception("Invalid firmware published.");
-                    if(scenario=="foreign"&&server.Transfers!=0)throw new Exception("Untrusted redirect followed.");
+                    if((scenario is "foreign" or "lookalike" or "insecure" or "new-host-foreign")&&server.Transfers!=0)throw new Exception("Untrusted redirect followed.");
                     continue;
                 }
                 var result=await Download();

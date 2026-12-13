@@ -198,7 +198,7 @@ public static class XiaomiFirmwareDownloader
     {
         for(int hops=0;hops<6;hops++)
         {
-            if(url.Scheme!="https"||!url.IsDefaultPort||url.UserInfo.Length!=0||url.Host is not ("xmfirmwareupdater.com" or "xmfwdl.com"))
+            if(url.Scheme!="https"||!url.IsDefaultPort||url.UserInfo.Length!=0||url.Host is not ("xmfirmwareupdater.com" or "xmfwdl.com" or "dl.xmfirmwareupdater.com"))
                 throw new InvalidDataException("Firmware redirect host is not allowlisted: "+url.Host);
             using var request=new HttpRequestMessage(HttpMethod.Get,url);
             if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
