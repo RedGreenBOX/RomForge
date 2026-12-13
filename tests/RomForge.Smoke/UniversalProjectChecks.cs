@@ -146,6 +146,17 @@ internal static class UniversalProjectChecks
             for(int i=0;i<4;i++)slot.CopyTo(full,12288+i*1024);
             fs.CopyTo(full,40*512+2*partBytes);
             File.WriteAllBytes(fullSuper,full);
+            var localProject=project with{OutputDirectory=Path.Combine(root.FullName,"local-project-test")};
+            var inputPins=snapshot.Analysis.Sources.SelectMany(s=>s.Images.Select(i=>new RealProjectChecks.InputPin(s.Role,i.Name,i.Sha256))).ToArray();
+            var localRecipe=new RealProjectChecks.Recipe(1,saved,fullSuper,
+                Convert.ToHexStringLower(SHA256.HashData(full)),snapshot.ProfileSha256,snapshot.AdapterSha256,inputPins,selected);
+            var local=await RealProjectChecks.Run(localRecipe,localProject,default);
+            Check(local.Status=="OFFLINE_REVIEW_COMPLETED"&&local.Completed==6&&local.Total==6&&
+                !local.FlashEnabled&&!local.CompatibilityVerified,"Local project test harness mismatch.");
+            var invalid=await RealProjectChecks.Run(localRecipe with{SourceSuperSha256=new string('0',64)},
+                localProject with{OutputDirectory=Path.Combine(root.FullName,"local-project-reject")},default);
+            Check(invalid.Status=="FAILED"&&invalid.Completed==0&&invalid.Stages.Single().Name=="input-pins",
+                "Local project harness accepted wrong source pin.");
             var fullPlan=await ProjectSuperRecipePlanner.GenerateAsync(workspaces,fullSuper,project.MaxBytes);
             string builtDir=Path.Combine(output,"built-super");
             var progress=new List<(int Done,int Total,string Phase)>();

@@ -108,6 +108,14 @@ if(args.Length==3&&args[0]=="--real-image")
     try{await RealImageChecks.RunFile(args[1],args[2],cancellation.Token);return 0;}
     finally{Console.CancelKeyPress-=handler;}
 }
+if(args.Length==3&&args[0]=="--real-project")
+{
+    using var cancellation=new CancellationTokenSource();
+    ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+    Console.CancelKeyPress+=handler;
+    try{return await RealProjectChecks.RunFile(args[1],args[2],cancellation.Token);}
+    finally{Console.CancelKeyPress-=handler;}
+}
 if(args.Length==2&&args[0]=="--benchmark")
 {
     await PerformanceChecks.Run(args[1]);

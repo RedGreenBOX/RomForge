@@ -110,3 +110,6 @@ No universal boot guarantee. A checked item is not evidence of a bootable ROM.
 
 - [x] Add file-specific manual component review tasks to project, before/after and final-image diagnostics (ELF providers, init declarations, HAL requirements, kernel/policy evidence). Synthetic checks added; CI pending.
 - [ ] Validate actual target component compatibility and introduce additional narrowly scoped reviewed adaptation rules only where evidence supports them.
+
+- [x] Add an explicit local whole-project verification harness for hash-pinned extracted images and Super, with six pre-build or eight optional offline build/export stages and failing-stage reports; synthetic test added, CI pending.
+- [ ] Execute on actual authorized AOSPA/OxygenOS/HyperOS Onyx input images. No real-image or device success claimed.
