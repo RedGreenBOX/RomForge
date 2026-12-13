@@ -8,7 +8,9 @@ transport corruption but does not establish trusted provenance or replace indepe
 | --- | --- | --- |
 | Base | POCO F7 (onyx), unofficial AOSPA Calcite Android 17, 2026-10-25, by Alexjesus1308 | [Announcement](https://t.me/s/PocoF7_Global_Updates?before=499). The announcement points to a file host; archive availability and digest are not confirmed. |
 | Donor | OnePlus Nord 6 (CPH2793, IN), 17.0.0.100(EX01), full Android 17 package | [Official update announcement](https://community.oneplus.com/thread/2261312757267693576?hl=en-IN), [package listing](https://fwatlas.com/oneplus/oneplus-nord-6/cph2793-17-0-0-100-ex01-cph2793-11-a-13-1130-202611111815-in): 7.73 GB, published MD5 c3b6cddb76c3fff5cf695c58d39fa752. |
-| Stock | POCO F7 Global, OS4.0.2.0.XOLMIXM, Android 17 | [Full ROM listing](https://xmfirmwareupdater.com/hyperos/onyx/stable/OS4.0.2.0.XOLMIXM/), [firmware-only listing](https://xmfirmwareupdater.com/firmware/onyx/stable/OS4.0.2.0.XOLMIXM/). |
+| Stock (preferred) | POCO F7 Global Fastboot ROM, OS4.0.2.0.XOLMIXM, Android 17, 11.1 GB; `onyx_global_images_OS4.0.2.0.XOLMIXM_20261120.0000.00_17.0_global_09deaf87cc.tgz` | [FWAtlas package listing](https://fwatlas.com/xiaomi/redmi-turbo-4-pro/os4-0-2-0-xolmixm-fastboot). The listing says downloads go to manufacturer servers or a public mirror; a stable direct URL and independent SHA-256 are not confirmed. |
+| Stock (alternative) | POCO F7 Global Recovery ROM, OS4.0.2.0.XOLMIXM, Android 17, 7.7 GB; `onyx_global-ota_full-OS4.0.2.0.XOLMIXM-user-17.0-64ff04aebd.zip` | [Official CDN-indexed download](https://hyperosupdate.com/firmware/onyx_global-Stable-OS4.0.2.0.XOLMIXM); published MD5 `64ff04aebdb31afdce7fbbd6a87d93dd`. Recovery package may require payload extraction before partition-level analysis. |
+| Firmware-only (not a stock ROM) | POCO F7 Global firmware package, OS4.0.2.0.XOLMIXM, 174 MB; MD5 `9cc32882323e1216db86c2bb04355c51` | [Firmware package page](https://xmfirmwareupdater.com/firmware/onyx/stable/OS4.0.2.0.XOLMIXM/). This is not a full system image and cannot replace the stock ROM input for a complete port. |
 | Target layout | Full RAW Super associated with the selected target/base layout | Not acquired; do not infer layout equivalence from another device or ROM. |
 
 Nord 6 and POCO F7 share Snapdragon 8s Gen 4 ([OnePlus](https://www.oneplus.com/global/nord-6),
@@ -45,3 +47,7 @@ Run [49131978034](https://github.com/RedGreenBOX/RomForge/actions/runs/491319780
 
 
 A follow-up CI change initially exposed a missing shared exception type at compile time. The type and its transfer-path handling are now implemented in Core, and the GUI displays the exact local-import recovery instructions. A landing-page response is deliberately not treated as a successful download; pre-existing partial data is preserved. The next CI run must confirm compilation and the live fallback classification.
+
+
+## Important correction: firmware-only is not the stock ROM
+The 174 MB package is only a firmware bundle and is not sufficient as the complete stock input for a POCO F7 port. The preferred source is the 11.1 GB Fastboot archive listed above. The Recovery ZIP is a second option, but must be extracted through the payload path. Keep the 174 MB package as a separate optional component test only. Do not mark the stock-source stage complete until the full archive is acquired, its published digest is checked, and an independent SHA-256 is recorded.
